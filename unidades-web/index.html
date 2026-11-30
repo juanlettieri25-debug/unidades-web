@@ -1076,7 +1076,7 @@ function patFicha(p, nota) {
 /* ============================================================ estado */
 var E = {
   token: '', usuario: null, planta: '', vista: 'salidas',
-  listas: { plantas: [], servicios: [], productos: [] }, config: { horasEnCalle: 16, kmMaxViaje: 600, kmExcluir: 2000, litrosMax: 150, diasMaxCalle: 2, horasCierreAuto: 48 },
+  listas: { plantas: [], servicios: [], productos: [] }, config: { horasEnCalle: 16, kmMaxViaje: 600, kmExcluir: 2000, litrosMax: 150, diasMaxCalle: 1, horasCierreAuto: 24 },
   unidades: {}, choferes: [], novedades: [], dia: [], abiertos: [], fecha: '', ver: '', verCat: '', planilla: '',
   mes: null,            // registros del mes en curso, por id (para Alertas)
   con: [],              // quiénes están usando el sistema ahora: [nombre, rol, planta]
@@ -1134,12 +1134,11 @@ function escribir(accion, datos) {
 }
 
 function aplicar(d) {
-  if (d.unidades) {
-    E.unidades = {};
-    d.unidades.forEach(function (u) {
-      E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7] };
-    });
-  }
+  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7] }; };
+  if (d.unidades) { E.unidades = {}; d.unidades.forEach(ponerUnidad); }
+  // la base manda sólo las unidades que cambiaron desde la última sincronización (uHasta): se suman a las que ya están
+  if (d.unidadesCambio) d.unidadesCambio.forEach(ponerUnidad);
+  if (d.uHasta) E.uHasta = d.uHasta;
   if (d.choferes) E.choferes = d.choferes.map(function (c) { return { nombre: c[0], dni: c[1], activo: !!c[2], clave: sinAcentos(c[0]) }; });
   if (d.listas) {
     E.listas = d.listas;
@@ -1181,7 +1180,7 @@ function sincronizar(forzar) {
   if (!E.token || sincronizando || E.pendientes || (document.hidden && !forzar)) return Promise.resolve();
   sincronizando = true;
   var marca = E.escrituras, cambioDia = E.fecha && E.fecha !== hoy();
-  return llamar('cambios', { ver: E.ver, verCat: E.verCat, fecha: hoy(), forzar: !!forzar || cambioDia }).then(function (d) {
+  return llamar('cambios', { ver: E.ver, verCat: E.verCat, uDesde: E.uHasta || '', fecha: hoy(), forzar: !!forzar || cambioDia }).then(function (d) {
     sincronizando = false; E.sincOk = true; E.ultimaSinc = ahoraHM();
     if (d.con) { E.con = d.con; pintarConectados(); refrescarConectados(); }
     avisarOtros(d.ult);
@@ -1366,7 +1365,8 @@ function fuenteUnidades(texto, soloExistentes) {
       items.push({ valor: r.patente, unidad: E.unidades[r.patente], html: patHtml(r.patente) + '<span class="pill calle">En la calle</span><span class="sub">' + esc(r.chofer) + ' · salió ' + (r.fecha !== hoy() ? fechaCorta(r.fecha) + ' ' : '') + r.salida + '</span>' });
     });
   }
-  if (!soloExistentes && q.length >= 6 && q.length <= 8 && !E.unidades[q]) {
+  // seguridad sólo puede cargar como nueva una patente con formato argentino (la base lo exige igual)
+  if (!soloExistentes && q.length >= 6 && q.length <= 8 && !E.unidades[q] && (E.usuario.rol !== 'SEGURIDAD' || patenteFormatoOk(q))) {
     items.push({ valor: q, nueva: true, html: patHtml(q) + '<span class="pill azul">Unidad nueva</span><span class="sub">No está en la lista: cargarla igual</span>' });
   }
   return items;
@@ -1554,6 +1554,10 @@ function cancelarCarga() { formInicial(); $('#gHecho').innerHTML = ''; $('#gPate
 function elegirUnidad(p) {
   $('#gHecho').innerHTML = '';
   var ab = abiertoDe(p);
+  if (!unidad(p) && E.usuario.rol === 'SEGURIDAD' && !patenteFormatoOk(p)) {
+    avisar(p + ' no está en el sistema y no parece una patente argentina (ABC123, AB123CD o A123BCD). Revisala.', 'error');
+    return cancelarCarga();
+  }
   if (G.tipo === 'combustible') return formCombustible(p);
   if (G.tipo === 'salida' && ab) {
     avisar(p + ' figura en la calle (salió ' + (ab.fecha !== hoy() ? fechaCorta(ab.fecha) + ' ' : '') + ab.salida + '). Primero hay que cargar su LLEGADA.', 'error',
