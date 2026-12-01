@@ -1079,6 +1079,7 @@ var E = {
   listas: { plantas: [], servicios: [], productos: [] }, config: { horasEnCalle: 16, kmMaxViaje: 600, kmExcluir: 2000, litrosMax: 150, diasMaxCalle: 1, horasCierreAuto: 24 },
   unidades: {}, choferes: [], novedades: [], dia: [], abiertos: [], fecha: '', ver: '', verCat: '', planilla: '',
   mes: null,            // registros del mes en curso, por id (para Alertas)
+  previos: [],          // registros de los días anteriores al mes (hasta 30 días atrás): sólo para las sugerencias de la garita
   con: [],              // quiénes están usando el sistema ahora: [nombre, rol, planta]
   vencidos: [], nVencidos: 0,   // salidas sin llegada de hace más de diasMaxCalle: se tratan como error de carga
   ultN: '',             // última actividad de otro usuario ya avisada
@@ -1191,6 +1192,8 @@ function sincronizar(forzar) {
       aplicar(d);
       resaltarCambiosAjenos(antes);
       pintar();
+      // pasó la medianoche con la pantalla abierta: se vuelven a traer los días anteriores (sugerencias y alertas)
+      if (cambioDia) traerMes();
     }
     pintarSinc();
   }, function () { sincronizando = false; E.sincOk = false; pintarSinc(); });
@@ -2290,17 +2293,21 @@ function combustibleDudoso(r, precios) {
   return '';
 }
 
-/** Trae los registros del mes en curso para revisar también los días anteriores. */
+/** Trae los registros de los últimos 30 días (como mínimo, todo el mes en curso).
+ *  E.mes: los del mes en curso (Alertas y actividad por usuario revisan "este mes").
+ *  E.previos: los días anteriores al mes, sólo para sugerir unidades y choferes habituales ("Salen seguido"):
+ *  así el día 1 de cada mes la garita no se queda sin sugerencias. */
 function traerMes() {
   if (A.cargandoMes) return;
   A.cargandoMes = true;
-  var h = hoy();
-  llamar('registros', { desde: inicioMes(h), hasta: h }).then(function (d) {
+  var h = hoy(), im = inicioMes(h), d30 = sumarDias(h, -30);
+  llamar('registros', { desde: d30 < im ? d30 : im, hasta: h }).then(function (d) {
     A.cargandoMes = false;
-    var m = {};
-    d.registros.forEach(function (r) { m[r.id] = r; });
+    if (hoy() !== h) return traerMes();   // cambió el día mientras se cargaba: se pide de nuevo con la fecha nueva
+    var m = {}, previos = [];
+    d.registros.forEach(function (r) { if (r.fecha >= im) m[r.id] = r; else previos.push(r); });
     E.dia.concat(E.abiertos).forEach(function (r) { m[r.id] = r; });
-    E.mes = m; pintar();
+    E.mes = m; E.previos = previos; pintar();
   }, function () { A.cargandoMes = false; });
 }
 
@@ -3655,7 +3662,7 @@ function armarComodidades() {
 
 /* ---------- habituales a un toque ---------- */
 function registrosRecientes() {
-  var l = E.mes ? Object.keys(E.mes).map(function (k) { return E.mes[k]; }) : [];
+  var l = (E.previos || []).concat(E.mes ? Object.keys(E.mes).map(function (k) { return E.mes[k]; }) : []);
   E.dia.concat(E.abiertos).forEach(function (r) { if (!E.mes || !E.mes[r.id]) l.push(r); });
   return l.filter(function (r) { return !r.pendiente && r.estado !== 'ANULADO'; });
 }
@@ -4165,7 +4172,7 @@ function entrar() {
   mostrar('cargando');
   $('#cargandoTxt').textContent = 'Cargando unidades y movimientos…';
   llamar('inicio', { fecha: hoy() }).then(function (d) {
-    E.usuario = d.usuario; E.mes = null; E.ultN = d.ult ? d.ult.n : '-';
+    E.usuario = d.usuario; E.mes = null; E.previos = []; E.ultN = d.ult ? d.ult.n : '-';
     aplicar(d);
     var guardada = leerLocal('planta:' + E.usuario.nombre);
     E.planta = E.usuario.rol === 'SEGURIDAD' && E.usuario.planta ? E.usuario.planta : (guardada === '*' ? '' : (guardada || E.usuario.planta || ''));
