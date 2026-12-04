@@ -522,6 +522,18 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
   .chip-reloj, .chip-usuario .u-txt, .chip-usuario .u-flecha { display: none; }
   .chip-usuario { padding: 3px; }
 }
+
+/* ---------- garita: elegir el día del viaje (cargar un día anterior) ---------- */
+.dia-carga { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -2px 0 12px; }
+.dia-carga .et { color: var(--tinta-2); font-size: 13.5px; font-weight: 600; }
+.dia-carga .seg button { min-width: 70px; }
+.dia-carga .dia-otro { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--tinta-2); }
+.dia-carga .dia-otro input { width: auto; padding: 6px 8px; }
+.dia-carga .dia-otro input.activa { border-color: var(--ambar); outline: 2px solid var(--ambar); outline-offset: -1px; color: var(--tinta); font-weight: 600; }
+.aviso-dia { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.aviso-dia span { flex: 1; min-width: 220px; }
+.carga.atrasado { border-top-color: var(--ambar); }
+.carga.atrasado .rotulo { background: var(--ambar); }
 </style>
 </head>
 <body>
@@ -1376,7 +1388,7 @@ function fuenteUnidades(texto, soloExistentes) {
 }
 
 /* ============================================================ GARITA: carga rápida */
-var G = { modo: '', tipo: '', patente: '', reg: null, filtro: '', confirma: '', sec: 0 };
+var G = { modo: '', tipo: '', patente: '', reg: null, filtro: '', confirma: '', sec: 0, dia: '', diaRegs: null, diaVer: '', diaCargando: false };
 /** Lo que hace la garita, en palabras de la garita: [título, descripción, texto del buscador, ayuda]. */
 var TIPOS_G = {
   salida: ['SALIDA', 'Sale una unidad', 'Patente de la unidad que sale', 'Escribí la patente y apretá Enter. Después el chofer.'],
@@ -1390,6 +1402,7 @@ function botonesTipo() {
 }
 /** Busca unidades según lo que se está cargando: en salida sólo las que están en planta, en llegada sólo las que están en la calle. */
 function fuenteGarita(t) {
+  if (diaCarga()) return fuenteGaritaDia(t);
   var l = fuenteUnidades(t, G.tipo === 'llegada'), q = leerPatente(t), r;
   if (G.tipo === 'salida') {
     r = l.filter(function (it) { return !abiertoDe(it.valor); });
@@ -1404,8 +1417,23 @@ function fuenteGarita(t) {
   }
   return l;
 }
+/** Día anterior: en Salidas cualquier unidad (también las que hoy están en la calle); en Llegadas, los viajes de ese día sin llegada. */
+function fuenteGaritaDia(t) {
+  var q = leerPatente(t);
+  if (G.tipo === 'salida') return fuenteUnidades(t, false);
+  if (!q) return [];
+  var l = sinLlegadaDelDia().filter(function (r) { return r.patente.indexOf(q) > -1 || sinAcentos(r.chofer).indexOf(sinAcentos(t).trim()) > -1; });
+  if (l.length) return l.slice(0, 8).map(function (r) { return { valor: r.patente, regId: r.id, html: patHtml(r.patente) + '<span class="pill calle">Sin llegada</span><span class="sub">salió ' + esc(r.salida) + (r.chofer ? ' · ' + esc(r.chofer) : '') + '</span>' }; });
+  if (unidad(q)) return [{ valor: q, cambiar: 'salidas', html: patHtml(q) + '<span class="pill gris">Sin salida ese día</span><span class="sub">Enter para cargar el viaje completo en SALIDAS</span>' }];
+  return [];
+}
 /** Elegir en el buscador: si corresponde a la otra pantalla (salida ↔ llegada), lleva ahí sola. */
 function elegirEnBuscador(it) {
+  if (diaCarga()) {
+    if (it.regId) { var rr = sinLlegadaDelDia().filter(function (x) { return x.id === it.regId; })[0]; if (rr) return formLlegadaAtrasada(rr); }
+    if (it.cambiar === 'salidas') { irA('salidas'); return elegirUnidad(it.valor); }
+    return elegirUnidad(it.valor);
+  }
   if (it.cambiar === 'llegadas') { var ab = abiertoDe(it.valor); irA('llegadas'); if (ab) formLlegada(ab); avisar(it.valor + ' estaba en la calle: se abrió su LLEGADA.'); return; }
   if (it.cambiar === 'salidas') { irA('salidas'); elegirUnidad(it.valor); avisar(it.valor + ' no estaba en la calle: se abrió su SALIDA.'); return; }
   elegirUnidad(it.valor);
@@ -1443,13 +1471,14 @@ function vistaGarita() {
   var tipo = tipoDeVista(), cab = CABEZAS_G[tipo];
   var carga = '<section class="tarjeta carga" id="gCarga"><div class="cuerpo">' +
       '<div class="carga-cabeza"><span class="ico-grande">' + (ICONOS[E.vista] || '') + '</span><h2>' + cab[0] + '</h2></div>' +
+      (tipo === 'combustible' ? '' : barraDia()) +
       '<div class="acciones-grandes" id="gAcciones" hidden>' + botonesTipo() + '</div>' +
       '<div class="buscador"><input id="gPatente" aria-label="Patente" placeholder="Escribí la patente (o parte) y Enter" maxlength="12" spellcheck="false"></div>' +
       '<div id="gForm"></div><div id="gRapidas" class="rapidas" hidden></div><div id="gHecho"></div>' +
     '</div></section>';
   var calle = '<section class="tarjeta"><header><h2 id="gCalleTitulo">Tocá el vehículo que volvió</h2><span class="tenue num" id="gCalleCuenta"></span><span class="espacio"></span>' +
       '<span class="tenue nota-cierre">Si no se carga la llegada, el sistema cierra el viaje solo a las ' + esc(E.config.horasCierreAuto || 48) + ' h</span></header><div class="lista-calle" id="gCalle"></div></section>';
-  var hoyS = '<section class="tarjeta"><header><h2>Movimientos de hoy</h2><span class="tenue num" id="gHoyCuenta"></span><span class="espacio"></span>' +
+  var hoyS = '<section class="tarjeta"><header><h2 id="gHoyTitulo">Movimientos de hoy</h2><span class="tenue num" id="gHoyCuenta"></span><span class="espacio"></span>' +
       '<button class="btn" type="button" id="gPdf" title="Descargar la planilla de hoy en PDF">Parte del día en PDF</button>' +
       '<input class="entrada" id="gFiltro" style="width:220px" placeholder="Filtrar por patente o chofer" aria-label="Filtrar movimientos de hoy"></header>' +
       '<div class="tabla-cont" id="gHoy"></div></section>';
@@ -1463,6 +1492,7 @@ function iniciarGarita() {
   autocompletar(inp, {
     fuente: fuenteGarita,
     vacio: function () {
+      if (diaCarga()) return G.tipo === 'llegada' ? 'Ningún viaje del ' + fechaCorta(diaCarga()) + ' sin llegada coincide. Si falta el viaje entero, cargalo en SALIDAS eligiendo el mismo día.' : 'Escribí la patente completa.';
       return G.tipo === 'llegada' ? 'Ninguna unidad en la calle coincide. Si salió y no se cargó la salida, cargala primero como SALIDA.'
         : G.tipo === 'salida' ? 'Ninguna unidad en planta coincide (puede que ya figure en la calle). Escribila completa para cargarla como nueva.'
         : 'No hay ninguna unidad con esa patente. Escribila completa para cargarla como nueva.';
@@ -1482,8 +1512,10 @@ function iniciarGarita() {
   };
   $('#gFiltro').value = G.filtro;
   $('#gFiltro').oninput = function () { G.filtro = this.value; pintarGarita(); };
+  iniciarBarraDia();
   if ($('#gCalle')) $('#gCalle').onclick = function (e) {
     var b = e.target.closest('[data-id]'); if (!b) return;
+    if (diaCarga()) { var rd = sinLlegadaDelDia().filter(function (x) { return x.id === b.getAttribute('data-id'); })[0]; if (rd) formLlegadaAtrasada(rd); return; }
     var r = E.abiertos.filter(function (x) { return x.id === b.getAttribute('data-id'); })[0];
     if (!r) return;
     if (E.vista !== 'llegadas') irA('llegadas');
@@ -1491,15 +1523,21 @@ function iniciarGarita() {
   };
   $('#gHoy').onclick = function (e) {
     var tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    if (diaCarga()) {
+      var rd = regsDelDia().filter(function (x) { return x.id === tr.getAttribute('data-id'); })[0]; if (!rd) return;
+      if (rd.salida && !rd.llegada) { if (E.vista !== 'llegadas') irA('llegadas'); return formLlegadaAtrasada(rd); }
+      return abrirRegistro(rd);
+    }
     var r = E.dia.filter(function (x) { return x.id === tr.getAttribute('data-id'); })[0];
     if (!r || r.pendiente) return;
     if (r.estado === ESTADO.ABIERTO) { if (E.vista !== 'llegadas') irA('llegadas'); formLlegada(r); } else abrirRegistro(r);   // lo que está en la calle: directo a cargar la llegada
   };
   $('#gPdf').onclick = function () {
-    var filas = dePlanta(E.dia).filter(function (r) { return !r.pendiente; });
-    if (!filas.length) return avisar('Todavía no hay movimientos de hoy para exportar.');
+    var f = diaCarga() || hoy();
+    var filas = (diaCarga() ? regsDelDia() : dePlanta(E.dia)).filter(function (r) { return !r.pendiente; });
+    if (!filas.length) return avisar('No hay movimientos del ' + fechaCorta(f) + ' para exportar.');
     filas.sort(function (a, b) { return a.patente !== b.patente ? (a.patente < b.patente ? -1 : 1) : (a.salida || '99') < (b.salida || '99') ? -1 : 1; });
-    bajar(nombreArchivo('Parte del dia' + (E.planta ? ' ' + E.planta : ''), hoy(), hoy(), 'pdf'), pdfMovimientos(filas, hoy(), hoy(), E.planta), 'application/pdf', 'Parte del día generado con ' + filas.length + ' registros.');
+    bajar(nombreArchivo('Parte del dia' + (E.planta ? ' ' + E.planta : ''), f, f, 'pdf'), pdfMovimientos(filas, f, f, E.planta), 'application/pdf', 'Parte del día generado con ' + filas.length + ' registros.');
   };
   $('#gKpis').onclick = function (e) { if (e.target.closest('[data-ir]')) irA('alertas'); };
   G.modo = ''; formInicial();
@@ -1522,7 +1560,11 @@ function pintarGarita() {
     (esJefe() || !puedeCargar() ? '<div class="kpi ale" data-ir style="cursor:pointer"><span>Alertas</span><b class="num">' + al.length + '</b> <small>' + (criticas ? criticas + ' urgentes · ver' : 'ver detalle') + '</small></div>' : '');
 
   calle.sort(function (a, b) { return (a.fecha + a.salida) < (b.fecha + b.salida) ? -1 : 1; });
-  if ($('#gCalle')) {
+  var dc = diaCarga();
+  if (dc && (!G.diaRegs || G.diaVer !== E.ver)) cargarDiaG();   // otra garita cambió algo: se refresca el día elegido
+  if (dc && $('#gCalle')) pintarCalleDia();
+  else if ($('#gCalle')) {
+    $('#gCalleTitulo').textContent = 'Tocá el vehículo que volvió'; var nc = $('.nota-cierre'); if (nc) nc.hidden = false;
     $('#gCalleCuenta').textContent = calle.length + (calle.length === 1 ? ' en la calle' : ' en la calle');
     // una línea por vehículo: patente, chofer y a qué hora salió. Nada más.
     $('#gCalle').innerHTML = calle.length ? calle.map(function (r) {
@@ -1534,6 +1576,8 @@ function pintarGarita() {
   }
 
   var q = sinAcentos(G.filtro).trim(), qp = leerPatente(G.filtro);
+  if (dc) dia = regsDelDia();
+  $('#gHoyTitulo').textContent = dc ? 'Movimientos del ' + fechaCorta(dc) : 'Movimientos de hoy';
   var filas = dia.filter(function (r) { return !q || (qp && r.patente.indexOf(qp) > -1) || sinAcentos(r.chofer).indexOf(q) > -1; });
   filas.sort(function (a, b) { return (a.modif || '') > (b.modif || '') ? -1 : 1; });
   $('#gHoyCuenta').textContent = filas.length + (filas.length === 1 ? ' registro' : ' registros');
@@ -1542,13 +1586,13 @@ function pintarGarita() {
       return '<tr data-id="' + esc(r.id) + '"' + (r.pendiente ? ' class="pendiente"' : esNuevoDeOtro(r.id) ? ' class="de-otro"' : '') + '><td>' + pillEstado(r) + '</td><td>' + patHtml(r.patente) + '</td><td>' + esc(r.turno) + '</td><td>' + esc(r.servicio) +
         '</td><td class="corta" title="' + esc(r.chofer) + '">' + esc(r.chofer) + '</td><td class="num">' + esc(r.salida) + '</td><td class="num">' + esc(r.llegada) + '</td><td class="der num">' + entero(total(r)) +
         '</td><td class="der num">' + decimal(r.litros) + '</td><td class="der num">' + plata(r.importe) + '</td></tr>';
-    }).join('') + '</tbody></table>' : '<div class="vacio-grande">' + (q ? 'Ningún movimiento de hoy coincide con el filtro.' : 'Todavía no hay movimientos cargados hoy.') + '</div>';
+    }).join('') + '</tbody></table>' : '<div class="vacio-grande">' + (dc && !G.diaRegs ? 'Buscando los movimientos del ' + fechaCorta(dc) + '…' : q ? 'Ningún movimiento coincide con el filtro.' : dc ? 'No hay movimientos cargados el ' + fechaCorta(dc) + '.' : 'Todavía no hay movimientos cargados hoy.') + '</div>';
 }
 
 function formInicial() {
   G.modo = ''; G.patente = ''; G.reg = null; G.confirma = '';
   $('#gCarga').className = 'tarjeta carga';
-  $('#gForm').innerHTML = '<div class="ayuda"><span>' + (G.tipo ? TIPOS_G[G.tipo][3] : 'Tocá una opción de arriba, o escribí la patente: si la unidad está en planta se abre la salida y si está en la calle, la llegada.') + '</span></div>';
+  $('#gForm').innerHTML = '<div class="ayuda"><span>' + (diaCarga() ? (G.tipo === 'llegada' ? 'Tocá abajo el viaje al que le falta la llegada, o escribí la patente y Enter.' : 'Escribí la patente del viaje que quedó sin cargar ese día y apretá Enter.') : G.tipo ? TIPOS_G[G.tipo][3] : 'Tocá una opción de arriba, o escribí la patente: si la unidad está en planta se abre la salida y si está en la calle, la llegada.') + '</span></div>';
   var inp = $('#gPatente'); inp.value = ''; inp.disabled = false;
   pintarRapidas();
 }
@@ -1562,6 +1606,16 @@ function elegirUnidad(p) {
     return cancelarCarga();
   }
   if (G.tipo === 'combustible') return formCombustible(p);
+  if (diaCarga()) {
+    if (G.tipo === 'llegada') {
+      var pend = sinLlegadaDelDia().filter(function (x) { return x.patente === p; });
+      if (pend.length === 1) return formLlegadaAtrasada(pend[0]);
+      avisar(pend.length ? p + ' tiene ' + pend.length + ' viajes sin llegada ese día: tocá el que corresponde en la lista de abajo.' : p + ' no tiene una salida sin llegada el ' + fechaCorta(diaCarga()) + '. Si falta el viaje entero, cargalo en SALIDAS.', pend.length ? '' : 'error',
+        pend.length ? null : { texto: 'Cargar el viaje en Salidas', hacer: function () { irA('salidas'); elegirUnidad(p); } });
+      return cancelarCarga();
+    }
+    return formViajeAtrasado(p);
+  }
   if (G.tipo === 'salida' && ab) {
     avisar(p + ' figura en la calle (salió ' + (ab.fecha !== hoy() ? fechaCorta(ab.fecha) + ' ' : '') + ab.salida + '). Primero hay que cargar su LLEGADA.', 'error',
       { texto: 'Cargar la llegada', hacer: function () { irA('llegadas'); formLlegada(ab); } });
@@ -3687,7 +3741,7 @@ function choferesDe(p, n) {
 }
 function pintarRapidas() {
   var el = $('#gRapidas'); if (!el) return;
-  var ver = !G.modo && (G.tipo === '' || G.tipo === 'salida');
+  var ver = !G.modo && (G.tipo === '' || G.tipo === 'salida') && !diaCarga();
   var l = ver ? unidadesFrecuentes(8) : [];
   el.hidden = !l.length;
   el.innerHTML = l.length ? '<span class="et">Salen seguido · tocá para cargar la salida</span><div class="chips">' +
@@ -4037,6 +4091,235 @@ function abrirApariencia() {
   $('#apDefecto', m).onclick = function () { a = JSON.parse(JSON.stringify(AP_DEFECTO)); refrescar(); };
 }
 
+/* ============================================================ GARITA: cargar un viaje de un día anterior
+ * En Salidas y Llegadas la garita elige el DÍA del viaje (Hoy, Ayer u otro día de la última semana).
+ *   - Salidas en un día anterior: se carga el viaje completo que quedó sin anotar (salida + llegada).
+ *   - Llegadas en un día anterior: se ven los viajes de ese día que quedaron sin llegada (también los que cerró
+ *     el cierre automático) y se les carga la llegada.
+ * Lo que está en la calle ahora NO se toca: la base rechaza un viaje que se cruce en horario con otro de la misma unidad,
+ * una llegada posterior a ahora, una fecha futura y (para seguridad) días más atrás que "diasCargaAtras". */
+
+/** El día elegido si es anterior a hoy y la pantalla es Salidas o Llegadas; si no, '' (= hoy, lo de siempre). */
+function diaCarga() { return G.dia && G.dia < hoy() && (E.vista === 'salidas' || E.vista === 'llegadas') ? G.dia : ''; }
+function diasAtrasPermitidos() { return esJefe() ? 60 : (Number(E.config.diasCargaAtras) || 7); }
+var DIAS_SEM = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+function nombreDia(iso) { return iso === hoy() ? 'hoy' : iso === ayer() ? 'ayer (' + DIAS_SEM[fechaDe(iso).getDay()] + ' ' + fechaCorta(iso) + ')' : DIAS_SEM[fechaDe(iso).getDay()] + ' ' + fechaCorta(iso); }
+
+function barraDia() {
+  var min = sumarDias(hoy(), -diasAtrasPermitidos());
+  return '<div class="dia-carga" id="gDiaBar"><span class="et">Día del viaje</span>' +
+    '<div class="seg" id="gDiaSeg"><button type="button" data-dia="hoy">Hoy</button><button type="button" data-dia="ayer">Ayer</button></div>' +
+    '<label class="dia-otro"><span>Otro día</span><input type="date" id="gDiaFecha" class="entrada" min="' + min + '" max="' + hoy() + '" aria-label="Elegir otro día"></label>' +
+    '</div><div id="gDiaAviso"></div>';
+}
+
+function iniciarBarraDia() {
+  if (!$('#gDiaBar')) return;
+  $('#gDiaBar').onclick = function (e) {
+    var b = e.target.closest('[data-dia]'); if (!b) return;
+    elegirDia(b.getAttribute('data-dia') === 'ayer' ? ayer() : '');
+  };
+  $('#gDiaFecha').onchange = function () {
+    var v = this.value, min = this.min;
+    if (!v || v >= hoy()) return elegirDia('');
+    if (v < min) { avisar('Sólo se pueden cargar viajes de hasta ' + diasAtrasPermitidos() + ' días atrás.', 'error'); this.value = G.dia || ''; return; }
+    elegirDia(v);
+  };
+  $('#gDiaAviso').onclick = function (e) { if (e.target.closest('[data-volver]')) elegirDia(''); };
+  pintarBarraDia();
+}
+
+function elegirDia(f) {
+  G.dia = f && f < hoy() ? f : '';
+  G.diaRegs = null; G.diaVer = '';
+  cancelarCarga();
+  pintarBarraDia();
+  if (diaCarga()) cargarDiaG();
+  pintarGarita();
+}
+
+function pintarBarraDia() {
+  var bar = $('#gDiaBar'); if (!bar) return;
+  var d = diaCarga();
+  $$('#gDiaSeg [data-dia]').forEach(function (b) {
+    var k = b.getAttribute('data-dia');
+    b.setAttribute('aria-pressed', String(k === 'hoy' ? !d : d === ayer()));
+  });
+  var inp = $('#gDiaFecha'); if (document.activeElement !== inp) inp.value = d && d !== ayer() ? d : '';
+  inp.classList.toggle('activa', !!d && d !== ayer());
+  $('#gCarga').classList.toggle('atrasado', !!d);
+  $('#gDiaAviso').innerHTML = d ? '<div class="tira aviso-dia"><span><b>Estás cargando el día ' + esc(nombreDia(d)) + '.</b> ' +
+    (E.vista === 'llegadas' ? 'Abajo están los viajes de ese día que quedaron sin llegada.' : 'Cargá el viaje completo: hora de salida y de llegada.') +
+    ' Lo que está en la calle ahora no se toca.</span><button class="btn chico" type="button" data-volver>Volver a hoy</button></div>' : '';
+}
+
+/** Trae los registros del día elegido (los de la planta de la garita; la base filtra igual). */
+function cargarDiaG() {
+  var d = diaCarga(); if (!d || G.diaCargando) return;
+  G.diaCargando = true;
+  var ver = E.ver;
+  llamar('registros', { desde: d, hasta: d }).then(function (r) {
+    G.diaCargando = false;
+    if (diaCarga() !== d) return;
+    G.diaRegs = r.registros; G.diaVer = ver;
+    pintarGarita();
+  }, function (err) {
+    G.diaCargando = false;
+    if (diaCarga() === d) { G.diaRegs = G.diaRegs || []; avisar('No se pudieron traer los viajes del ' + fechaCorta(d) + ': ' + err.message, 'error'); pintarGarita(); }
+  });
+}
+function regsDelDia() { return dePlanta(G.diaRegs || []); }
+function sinLlegadaDelDia() { return regsDelDia().filter(function (r) { return r.salida && !r.llegada; }); }
+
+/** Lista de la tarjeta de abajo en Llegadas cuando se eligió un día anterior. */
+function pintarCalleDia() {
+  var d = diaCarga(), l = sinLlegadaDelDia();
+  $('#gCalleTitulo').textContent = 'Viajes del ' + fechaCorta(d) + ' sin llegada';
+  $('#gCalleCuenta').textContent = G.diaRegs ? l.length + (l.length === 1 ? ' viaje' : ' viajes') : '';
+  var nota = $('.nota-cierre'); if (nota) nota.hidden = true;
+  l.sort(function (a, b) { return a.salida < b.salida ? -1 : 1; });
+  $('#gCalle').innerHTML = !G.diaRegs ? '<div class="vacio-grande">Buscando los viajes del ' + fechaCorta(d) + '…</div>'
+    : l.length ? l.map(function (r) {
+      return '<button type="button" class="fila-calle" data-id="' + esc(r.id) + '" title="Cargar la llegada de ' + esc(r.patente) + '">' + patHtml(r.patente) +
+        '<span class="quien">' + esc(r.chofer || 'Sin chofer') + '</span>' +
+        '<span class="salio">salió ' + esc(r.salida) + (r.usrLle === 'Sistema' ? ' · <small>lo cerró el sistema</small>' : '') + '</span></button>';
+    }).join('') : '<div class="vacio-grande">Ese día no quedó ningún viaje sin llegada. Si falta un viaje entero, cargalo en SALIDAS eligiendo el mismo día.</div>';
+}
+
+/* ---------- Salidas en un día anterior: viaje completo ---------- */
+function formViajeAtrasado(p, previo) {
+  var d = diaCarga(), u = unidad(p) || {}, v = previo || {};
+  G.modo = 'atrasado'; G.patente = p; G.reg = null; G.confirma = '';
+  $('#gCarga').className = 'tarjeta carga salida atrasado';
+  $('#gPatente').value = p; pintarRapidas();
+  var turno = v.turno || 'M';
+  $('#gForm').innerHTML = encabezadoPaso('VIAJE DEL ' + fechaCorta(d), p, 'Se carga completo: <b>salida y llegada</b> de ese día' + (u.patente ? '' : ' · <b>unidad nueva</b>'), false) +
+    '<div class="grilla">' + chipsChoferes(p) +
+    '<label class="campo c5"><span>Chofer</span><input id="sChofer" value="' + esc(v.chofer || '') + '" placeholder="Apellido o nombre"></label>' +
+    '<label class="campo c4"><span>Acompañante (opcional)</span><input id="sAcomp" value="' + esc(v.acomp || '') + '"></label>' +
+    '<div class="campo c3"><span>Turno</span><div class="seg" id="sTurno"><button type="button" aria-pressed="' + (turno === 'M') + '">M</button><button type="button" aria-pressed="' + (turno === 'T') + '">T</button></div></div>' +
+    '<label class="campo c3"><span>Hora de salida</span><input id="sHora" class="num" inputmode="numeric" placeholder="Ej.: 8:15" value="' + esc(v.salida || '') + '"></label>' +
+    '<label class="campo c3"><span>Hora de llegada</span><input id="aLlegada" class="num" inputmode="numeric" placeholder="Ej.: 17:40" value="' + esc(v.llegada || '') + '"><small id="aLleNota">&nbsp;</small></label>' +
+    '<label class="campo c3"><span>Km inicial</span><input id="sKm" class="num" inputmode="numeric" value="' + esc(v.kmIni !== undefined ? v.kmIni : '') + '"></label>' +
+    '<label class="campo c3"><span>Km final</span><input id="aKmFin" class="num" inputmode="numeric" value="' + esc(v.kmFin !== undefined ? v.kmFin : '') + '"><small id="aKmNota">&nbsp;</small></label>' +
+    '<label class="campo c4"><span>Servicio</span><select id="sServicio">' + opciones(E.listas.servicios, v.servicio || u.servicio || '', '—') + '</select></label>' +
+    '<label class="campo c4"><span>Producto</span><select id="sProducto">' + opciones(E.listas.productos, v.producto || u.producto || '', '—') + '</select></label>' +
+    '<label class="campo c4"><span>Planta</span><select id="sPlanta">' + opciones(E.listas.plantas, v.planta || E.planta || u.planta || '', '—') + '</select></label>' +
+    '<label class="campo c12"><span>Observaciones</span><input id="sObs" value="' + esc(v.obs || '') + '" maxlength="500"></label>' +
+    '</div>' + botonesForm('Guardar viaje del ' + fechaCorta(d), 'primario');
+  $('#sTurno').onclick = function (e) {
+    if (e.target.tagName !== 'BUTTON') return;
+    $$('button', this).forEach(function (b) { b.setAttribute('aria-pressed', b === e.target ? 'true' : 'false'); });
+  };
+  autocompletar($('#sChofer'), { fuente: fuenteChoferes(function () { return choferesDe(p, 6); }), alAbrir: true, tabElige: true, elegir: function (it) { $('#sChofer').value = it.valor; } });
+  autocompletar($('#sAcomp'), { fuente: fuenteChoferes(), tabElige: true, elegir: function (it) { $('#sAcomp').value = it.valor; } });
+  var notas = function () {
+    G.confirma = '';
+    var s = leerHora($('#sHora').value), l = leerHora($('#aLlegada').value), el = $('#aLleNota');
+    el.className = '';
+    el.innerHTML = s && l && l < s ? 'Volvió al día siguiente (' + fechaCorta(sumarDias(d, 1)) + ')' : '&nbsp;';
+    var a = leerKm($('#sKm').value), b = leerKm($('#aKmFin').value), k = $('#aKmNota');
+    if (a === '' || b === '') { k.className = ''; k.innerHTML = '&nbsp;'; }
+    else if (b <= a) { k.className = 'mal'; k.textContent = 'No supera el km inicial'; }
+    else { k.className = b - a > E.config.kmMaxViaje ? 'mal' : 'bien'; k.textContent = 'Recorrido: ' + entero(b - a) + ' km'; }
+  };
+  ['sHora', 'aLlegada', 'sKm', 'aKmFin'].forEach(function (id) { $('#' + id).oninput = notas; });
+  $('#sChofer').addEventListener('input', function () { G.confirma = ''; });
+  teclasForm(['sChofer', 'sHora', 'aLlegada', 'sKm', 'aKmFin'], guardarViajeAtrasado);
+  $('#gGuardar').onclick = guardarViajeAtrasado;
+  $('#sChofer').focus();
+}
+
+function guardarViajeAtrasado() {
+  var d = diaCarga(), p = G.patente; if (!d) return cancelarCarga();
+  var chofer = $('#sChofer').value.replace(/\s+/g, ' ').trim(), sal = leerHora($('#sHora').value), lle = leerHora($('#aLlegada').value);
+  var a = leerKm($('#sKm').value), b = leerKm($('#aKmFin').value);
+  if (chofer.length < 3) return marcarMal('sChofer', 'Falta el chofer.');
+  if (!sal) return marcarMal('sHora', 'Falta la hora de salida (ej.: 8:15).');
+  if ($('#aLlegada').value.trim() && !lle) return marcarMal('aLlegada', 'La hora de llegada no es válida (ej.: 17:40).');
+  if (!lle) {
+    // sin llegada sólo si salió hace menos de lo que tarda el cierre automático (si no, el sistema lo cerraría enseguida)
+    var horas = (Date.now() - fechaDe(d).getTime() - (Number(sal.substr(0, 2)) * 60 + Number(sal.substr(3, 2))) * 60000) / 3600000;
+    if (horas >= (Number(E.config.horasCierreAuto) || 24)) return marcarMal('aLlegada', 'Falta la hora de llegada.');
+    if (G.confirma !== 'sinlle') { G.confirma = 'sinlle'; $('#gMsg').textContent = 'No cargaste la llegada: el viaje va a quedar EN LA CALLE. Si ya volvió, cargá la hora; si no, apretá Enter otra vez.'; $('#aLlegada').focus(); return false; }
+  }
+  var duda = a !== '' && b !== '' && b <= a ? 'El km final no supera al inicial.' : a !== '' && b !== '' && b - a > E.config.kmMaxViaje ? 'El recorrido da ' + entero(b - a) + ' km.' : '';
+  if (duda && G.confirma !== 'km' + a + '>' + b) { G.confirma = 'km' + a + '>' + b; $('#gMsg').textContent = duda + ' Corregilo o apretá Enter otra vez para guardarlo igual.'; $('#aKmFin').focus(); return false; }
+  var r = { fecha: d, turno: $('#sTurno [aria-pressed="true"]').textContent, patente: p, planta: $('#sPlanta').value, servicio: $('#sServicio').value,
+    salida: sal, llegada: lle, fechaLle: '', litros: '', importe: '', producto: $('#sProducto').value, kmIni: a, kmFin: b,
+    chofer: chofer, acomp: $('#sAcomp').value.replace(/\s+/g, ' ').trim(), obs: $('#sObs').value.trim() };
+  asegurarChofer(chofer);
+  guardarAtrasado({ paso: 'salida', registro: r }, 'Viaje de ' + p + ' del ' + fechaCorta(d) + ' · ' + sal + (lle ? ' a ' + lle : ' (en la calle)') + ' · ' + chofer, function () { formViajeAtrasado(p, r); });
+}
+
+/* ---------- Llegadas en un día anterior: la llegada que faltó ---------- */
+function sinNotaCierre(t) { return String(t || '').replace(/\s*\|?\s*CIERRE AUTOMÁTICO: no se cargó la llegada en \d+ h\s*/g, '').trim(); }
+function formLlegadaAtrasada(r) {
+  var d = r.fecha;
+  G.modo = 'atrasado'; G.patente = r.patente; G.reg = r; G.confirma = '';
+  $('#gCarga').className = 'tarjeta carga llegada atrasado';
+  $('#gPatente').value = r.patente;
+  var u = unidad(r.patente) || {};
+  var resumen = '<span>Salió <b class="num">' + fechaCorta(d) + ' ' + esc(r.salida) + '</b></span><span>Chofer <b>' + esc(r.chofer || 'sin cargar') + '</b></span>' +
+    (r.usrLle === 'Sistema' ? '<span>lo había cerrado el sistema</span>' : '');
+  $('#gForm').innerHTML = encabezadoPaso('LLEGADA DEL ' + fechaCorta(d), r.patente, resumen, false) + '<div class="grilla">' +
+    '<label class="campo c3"><span>Hora de llegada</span><input id="lHora" class="num" inputmode="numeric" placeholder="Ej.: 17:40"><small id="aLleNota">&nbsp;</small></label>' +
+    '<label class="campo c3"><span>Km final</span><input id="lKmFin" class="num" inputmode="numeric" placeholder="Odómetro"><small id="lRec">&nbsp;</small></label>' +
+    '<label class="campo c3"><span>Km inicial</span><input id="lKmIni" class="num" inputmode="numeric" value="' + esc(r.kmIni) + '" placeholder="Sin cargar"></label>' +
+    '<label class="campo c3"><span>Producto</span><select id="lProducto">' + opciones(E.listas.productos, r.producto || u.producto || '', '—') + '</select></label>' +
+    '<label class="campo c3"><span>Litros</span><input id="lLitros" class="num" inputmode="decimal" value="' + esc(r.litros === '' ? '' : String(r.litros).replace('.', ',')) + '"></label>' +
+    '<label class="campo c3"><span>Importe $</span><input id="lImporte" class="num" inputmode="decimal" value="' + esc(r.importe === '' ? '' : String(r.importe).replace('.', ',')) + '"></label>' +
+    '<label class="campo c6"><span>Observaciones</span><input id="lObs" value="' + esc(sinNotaCierre(r.obs)) + '" maxlength="500"></label>' +
+    '<label class="campo c12"><span>Novedad para taller (opcional)</span><input id="lNov" placeholder="Ej.: ruido en los frenos" maxlength="500"></label>' +
+    '</div>' + botonesForm('Guardar llegada del ' + fechaCorta(d), 'verde');
+  var notas = function () {
+    G.confirma = '';
+    var l = leerHora($('#lHora').value), el = $('#aLleNota');
+    el.innerHTML = l && l < r.salida ? 'Volvió al día siguiente (' + fechaCorta(sumarDias(d, 1)) + ')' : '&nbsp;';
+    var a = leerKm($('#lKmIni').value), b = leerKm($('#lKmFin').value), k = $('#lRec');
+    if (a === '' || b === '') { k.className = ''; k.innerHTML = '&nbsp;'; }
+    else if (b <= a) { k.className = 'mal'; k.textContent = 'No supera el km inicial (' + entero(a) + ')'; }
+    else { k.className = b - a > E.config.kmMaxViaje ? 'mal' : 'bien'; k.textContent = 'Recorrido: ' + entero(b - a) + ' km'; }
+  };
+  ['lHora', 'lKmFin', 'lKmIni'].forEach(function (id) { $('#' + id).oninput = notas; });
+  teclasForm(['lHora', 'lKmFin', 'lLitros', 'lImporte'], guardarLlegadaAtrasada);
+  $('#gGuardar').onclick = guardarLlegadaAtrasada;
+  $('#lHora').focus();
+}
+
+function guardarLlegadaAtrasada() {
+  var r0 = G.reg; if (!r0) return cancelarCarga();
+  var hora = leerHora($('#lHora').value), a = leerKm($('#lKmIni').value), b = leerKm($('#lKmFin').value);
+  if (!hora) return marcarMal('lHora', 'Falta la hora de llegada (ej.: 17:40).');
+  if (b === '') return marcarMal('lKmFin', 'Falta el km final.');
+  var duda = a !== '' && b <= a ? 'El km final (' + entero(b) + ') no supera al inicial (' + entero(a) + ').' : a !== '' && b - a > E.config.kmMaxViaje ? 'El recorrido da ' + entero(b - a) + ' km.' : '';
+  if (duda && G.confirma !== a + '>' + b) { G.confirma = a + '>' + b; $('#gMsg').textContent = duda + ' Corregilo o apretá Enter otra vez para guardarlo igual.'; $('#lKmFin').focus(); return false; }
+  var r = {}; Object.keys(r0).forEach(function (k) { r[k] = r0[k]; });
+  r.llegada = hora; r.fechaLle = hora < r0.salida ? sumarDias(r0.fecha, 1) : r0.fecha; r.kmIni = a; r.kmFin = b;
+  r.litros = leerNumero($('#lLitros').value); r.importe = leerNumero($('#lImporte').value); r.producto = $('#lProducto').value; r.obs = $('#lObs').value.trim();
+  guardarAtrasado({ paso: 'llegada', registro: r, novedad: $('#lNov').value.trim() }, 'Llegada de ' + r.patente + ' del ' + fechaCorta(r0.fecha) + ' · ' + hora + (total(r) !== '' ? ' · ' + entero(total(r)) + ' km' : ''), function () { formLlegadaAtrasada(r0); });
+}
+
+/** Guarda esperando la respuesta (no se muestra por adelantado: es un viaje de otro día y la base revisa los horarios). */
+function guardarAtrasado(pedido, texto, reintentar) {
+  if (sinInternet()) { $('#gMsg').textContent = 'No hay internet en esta PC: no se puede guardar ahora. No borres lo cargado y probá de nuevo cuando vuelva.'; pintarRed(); return false; }
+  var b = $('#gGuardar'), rotulo = b.innerHTML, dia = diaCarga();
+  b.disabled = true; b.textContent = 'Guardando…';
+  escribir('guardarRegistro', pedido).then(function (d) {
+    incorporar(d.registro);   // si quedó en la calle (salió hace poco y no volvió) aparece en la lista de hoy
+    if (d.novedad) E.novedades.push(d.novedad);
+    if (diaCarga() !== dia) return avisar(texto + ': guardado.');
+    formInicial(); $('#gPatente').focus();
+    $('#gHecho').innerHTML = '<div class="hecho"><span>✓ ' + esc(texto) + '</span></div>';
+    G.diaVer = ''; cargarDiaG();
+  }, function (err) {
+    var msg = err.codigo === 'RED' ? 'Se cortó la conexión y no se pudo confirmar si se guardó. Antes de volver a cargarlo, mirá abajo en "Movimientos del ' + fechaCorta(dia) + '" si ya figura.' : err.message;
+    if (err.codigo === 'RED') { G.diaVer = ''; cargarDiaG(); }
+    if (document.contains(b)) { b.disabled = false; b.innerHTML = rotulo; $('#gMsg').textContent = msg; }
+    else { avisar('No se guardó: ' + msg, 'error'); if (reintentar && diaCarga() === dia) reintentar(); }
+  });
+}
+
 /* ============================================================ navegación, ingreso y arranque */
 /* Íconos del menú (trazos simples, se ven bien en cualquier pantalla). */
 function ico(d, extra) { return '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>'; }
@@ -4096,6 +4379,7 @@ function irA(v) {
   if (!vistaPermitida(v)) v = Object.keys(VISTAS).filter(vistaPermitida)[0];
   E.vista = v;
   cerrarModal(); menuLateral(false);
+  if (v !== 'salidas' && v !== 'llegadas') { G.dia = ''; G.diaRegs = null; }   // el día anterior elegido sólo vale mientras se está en Salidas / Llegadas
   if (esPantallaCarga(v)) G.tipo = v === 'salidas' ? 'salida' : v === 'llegadas' ? 'llegada' : 'combustible';
   $('#principal').innerHTML = VISTAS[v].html();
   pintarNav();
@@ -4172,7 +4456,7 @@ function entrar() {
   mostrar('cargando');
   $('#cargandoTxt').textContent = 'Cargando unidades y movimientos…';
   llamar('inicio', { fecha: hoy() }).then(function (d) {
-    E.usuario = d.usuario; E.mes = null; E.previos = []; E.ultN = d.ult ? d.ult.n : '-';
+    E.usuario = d.usuario; E.mes = null; E.previos = []; G.dia = ''; G.diaRegs = null; E.ultN = d.ult ? d.ult.n : '-';
     aplicar(d);
     var guardada = leerLocal('planta:' + E.usuario.nombre);
     E.planta = E.usuario.rol === 'SEGURIDAD' && E.usuario.planta ? E.usuario.planta : (guardada === '*' ? '' : (guardada || E.usuario.planta || ''));
@@ -4240,6 +4524,7 @@ function abrirAyuda() {
   var cuerpo = puedeCargar() ?
     paso('Cargar una salida', 'En el menú de la izquierda tocá SALIDAS. Escribí la patente (o una parte) y Enter. Elegí el chofer y Enter. Con otro Enter queda guardada. La hora, el turno, la planta y el km inicial ya vienen puestos.') +
     paso('Cargar una llegada', 'Tocá LLEGADAS en el menú y tocá el vehículo en la lista "En la calle" (o escribí la patente y Enter). Cargá km final, litros e importe pasando con Enter. El recorrido se calcula solo.') +
+    paso('Algo que no se cargó un día anterior', 'En SALIDAS o LLEGADAS, arriba en "Día del viaje", tocá Ayer (u Otro día, hasta una semana atrás). En Salidas cargás el viaje completo: hora de salida y de llegada. En Llegadas aparecen los viajes de ese día que quedaron sin llegada: tocá uno y cargá la hora y el km. Lo que está en la calle ahora no se toca. Al terminar, tocá "Volver a hoy".') +
     paso('Sólo combustible', 'Tocá COMBUSTIBLE en el menú, patente y Enter. Si la unidad tiene un viaje de hoy, la carga se anota en ese viaje.') +
     paso('Corregir algo', 'Tocá el registro en "Movimientos de hoy" o en Movimientos. Desde ahí también se puede anular, indicando el motivo.') +
     paso('Un vehículo que no figura', 'Entrá a Vehículos, escribí la patente completa y tocá "Agregar vehículo". Queda en tu planta y enseguida podés cargar su salida.') +
