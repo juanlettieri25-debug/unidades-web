@@ -552,6 +552,30 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 .btn-link { background: none; border: 0; color: var(--acento); cursor: pointer; padding: 4px 0; font-weight: 600; }
 #tkOtro { margin-top: 8px; }
 .tabla th.der { text-align: right; }
+
+/* ---------- anomalías de flota ---------- */
+.an-tabla td.an-texto { min-width: 260px; white-space: normal; }
+.an-tabla td.an-tipos { white-space: normal; min-width: 120px; }
+.an-tabla tr.an-no td { color: var(--tinta-3); }
+.an-todas .chk { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--tinta-2); min-height: 36px; }
+.an-todas .chk input { width: auto; }
+.an-kpis { margin-top: 12px; }
+.an-kpis .an-top { font-size: 18px; }
+.pill.an-danos { background: var(--rojo-suave); color: var(--rojo); }
+.pill.an-frenos { background: #fde7d9; color: #b4471a; }
+.pill.an-ruedas { background: #eee6fb; color: #6a45c2; }
+.pill.an-electrico { background: #fff3c4; color: #8a6400; }
+.pill.an-puertas { background: #e2f0fb; color: #1f6aa5; }
+.pill.an-combustible { background: var(--ambar-suave); color: var(--ambar); }
+.pill.an-mecanica { background: #e6ecf2; color: #3c4b5c; }
+.pill.an-seguridad { background: #e3f4ec; color: #1d7a52; }
+.pill.an-limpieza { background: #e5f6f8; color: #19788a; }
+.pill.an-otros { background: var(--panel-2); color: var(--tinta-2); }
+[data-theme="dark"] .pill.an-frenos, [data-theme="dark"] .pill.an-ruedas, [data-theme="dark"] .pill.an-electrico, [data-theme="dark"] .pill.an-puertas,
+[data-theme="dark"] .pill.an-mecanica, [data-theme="dark"] .pill.an-seguridad, [data-theme="dark"] .pill.an-limpieza { background: var(--panel-2); }
+/* un chip elegido sigue viéndose elegido con el mouse encima (antes el hover lo dejaba con letra blanca sobre fondo claro) */
+.chip[aria-pressed="true"]:hover { background: var(--tinta); color: var(--panel); border-color: var(--tinta); }
+.an-todas .chk input { width: 17px; height: 17px; flex: none; appearance: auto; accent-color: var(--acento); }
 </style>
 </head>
 <body>
@@ -4713,6 +4737,236 @@ function pintarSinSalida() {
   }).join('');
 }
 
+/* ============================================================ ANOMALÍAS DE FLOTA (sólo administrador)
+ * Junta lo que la garita anota sobre el estado de las unidades: observaciones de salidas y llegadas, novedades de taller
+ * y observaciones de tickets de combustible. Cada texto se clasifica por tipo con palabras clave (armadas con las
+ * observaciones reales que cargó seguridad) y se puede exportar a PDF o Excel. */
+var AN = { rapido: 'mes', desde: '', hasta: '', planta: '', tipo: '', texto: '', todas: false, datos: null, cargando: false, error: '', clave: '' };
+
+/** Tipos de anomalía: [clave, nombre, palabras (sin acentos, en minúscula)]. El orden decide el tipo principal. */
+var TIPOS_AN = [
+  ['danos', 'Daños / choque', /rayon|\braya|golpe|bollo|choq|chocad|siniestro|\btoque\b|espejo|optica|chapon|\bchapa|guardabarro|paragolpe|abollad|\bdano|robo|vidrio|parabrisas roto|faro roto|con detalles/],
+  ['frenos', 'Frenos', /fren|pastilla|chiflid/],
+  ['ruedas', 'Ruedas / cubiertas', /rueda|cubierta|neumat|pinch|auxilio|alineac|balanceo|gomer/],
+  ['electrico', 'Luces / eléctrico', /\bluz\b(?! en la estacion)|luces|foco|quemad|limpia ?parabrisas|electric|bateria|\bgiro/],
+  ['puertas', 'Puertas / cerraduras', /puerta|porton|manija|burlete|\btrab[oóa]|no abre|no cierra|cerradura|\bllave\b|ventanilla/],
+  ['combustible', 'Combustible / carga', /no carg|sin saldo|\bsaldo\b|sin sistema|no habia sistema|tarjeta|\bypf\b|shell|axion|ticket|ticke?car|ticker|estacion|surtidor|tapa (de )?(gasoil|nafta|tanque|combustible|urea)|\bgnc\b|gasoil|gas oil|nafta|combustible|\btanque|\burea\b/],
+  ['mecanica', 'Mecánica / motor', /motor|temperatura|refrigerante|mangu?era|aceite|ruido|service|taller|\bcheck\b|aire acondicionado|arregl\w* el aire|perdida de aire|galleta|tren delantero|estribo|suncho|se apaga|embrague|caja de cambio|direccion|escape|humo|recalent|no arranca|tractor|toyota|sevicio|servis/],
+  ['seguridad', 'Seguridad / documentación', /matafuego|mata fuego|extintor|vencid|\brto\b|\bvtv\b|\bseguro\b|cedula|documentac|botiquin|baliza/],
+  ['limpieza', 'Limpieza', /sucia|sucio|\blavar|lavadero|limpieza|engras/]
+];
+var NOMBRE_AN = {}; TIPOS_AN.forEach(function (t) { NOMBRE_AN[t[0]] = t[1]; }); NOMBRE_AN.otros = 'Otra novedad'; NOMBRE_AN.sin = 'Sin clasificar';
+
+function tiposDe(texto) {
+  var t = sinAcentos(texto);
+  return TIPOS_AN.filter(function (x) { return x[2].test(t); }).map(function (x) { return x[0]; });
+}
+
+/** Lista unificada de anotaciones del período, con su tipo. */
+function filasAnomalias() {
+  var d = AN.datos; if (!d) return [];
+  var l = [];
+  d.movimientos.forEach(function (r) {
+    l.push({ fecha: r.fecha, patente: r.patente, planta: r.planta, chofer: r.chofer, texto: r.obs, idMov: r.id,
+      fuente: r.salida && r.llegada ? 'Viaje ' + r.salida + ' a ' + r.llegada : r.llegada ? 'Llegada ' + r.llegada : r.salida ? 'Salida ' + r.salida : 'Registro',
+      quien: r.usrLle || r.usrSal || (r.origen === 'excel' ? 'Planilla Excel' : ''), tipos: tiposDe(r.obs) });
+  });
+  d.novedades.forEach(function (n) {
+    var t = tiposDe(n.detalle);
+    l.push({ fecha: n.fecha, patente: n.patente, planta: n.planta, chofer: n.chofer, texto: n.detalle + (n.resolucion ? ' → Resolución: ' + n.resolucion : ''), idMov: n.idReg,
+      fuente: 'Novedad de taller (' + n.estado.toLowerCase() + ')', quien: n.reporto, tipos: t.length ? t : ['otros'], novedad: true });
+  });
+  d.tickets.forEach(function (k) {
+    l.push({ fecha: k.fecha, patente: k.patente, planta: k.planta, chofer: k.chofer, texto: k.obs, idMov: k.mov,
+      fuente: 'Ticket de combustible' + (k.numero ? ' N° ' + k.numero : ''), quien: k.por, tipos: tiposDe(k.obs) });
+  });
+  l.forEach(function (x) { x.es = x.tipos.length > 0; });
+  return l.sort(function (a, b) { return a.fecha !== b.fecha ? (a.fecha < b.fecha ? 1 : -1) : a.patente < b.patente ? -1 : 1; });
+}
+function anomaliasFiltradas() {
+  var q = sinAcentos(AN.texto).trim(), qp = leerPatente(AN.texto);
+  return filasAnomalias().filter(function (x) {
+    if (!AN.todas && !x.es) return false;
+    if (AN.planta && x.planta !== AN.planta) return false;
+    if (AN.tipo && !(AN.tipo === 'sin' ? !x.es : x.tipos.indexOf(AN.tipo) > -1)) return false;
+    if (q && !((qp && x.patente.indexOf(qp) > -1) || sinAcentos(x.texto + ' ' + x.chofer).indexOf(q) > -1)) return false;
+    return true;
+  });
+}
+
+function vistaAnomalias() {
+  if (!AN.desde) { var rr = rangoRapido(AN.rapido); AN.desde = rr[0]; AN.hasta = rr[1]; }
+  return '<div class="vista"><section class="tarjeta"><header><h2>Anomalías de flota</h2><div class="chips" id="anRangos">' + chipsRango(AN.rapido) + '</div><span class="espacio"></span>' +
+    '<button class="btn" type="button" id="anPdf">Exportar a PDF</button><button class="btn primario" type="button" id="anExcel">Exportar a Excel</button></header>' +
+    '<div class="cuerpo"><p class="nota" style="margin-top:0">Lo que anota seguridad en las salidas y llegadas, las novedades de taller y las observaciones de los tickets de combustible, ordenado por tipo de problema.</p>' +
+    '<div class="grilla">' +
+    '<label class="campo c2"><span>Desde</span><input type="date" id="anDesde" value="' + AN.desde + '"></label>' +
+    '<label class="campo c2"><span>Hasta</span><input type="date" id="anHasta" value="' + AN.hasta + '"></label>' +
+    '<label class="campo c2"><span>Planta</span><select id="anPlanta">' + opciones(E.listas.plantas, AN.planta, 'Todas') + '</select></label>' +
+    '<label class="campo c3"><span>Patente, chofer o texto</span><input id="anTexto" value="' + esc(AN.texto) + '" placeholder="Buscar"></label>' +
+    '<label class="campo c3 an-todas"><span>&nbsp;</span><span class="chk"><input type="checkbox" id="anTodas"' + (AN.todas ? ' checked' : '') + '> Mostrar también las observaciones que no parecen anomalías</span></label>' +
+    '</div><div class="kpis an-kpis" id="anKpis"></div><div class="chips" id="anTipos" style="margin-top:10px"></div></div>' +
+    '<div id="anResumen" class="cuerpo nota" style="padding-top:0"></div><div class="tabla-cont" id="anTabla"></div></section>' +
+    '<section class="tarjeta"><header><h2>Unidades con más anomalías</h2><span class="tenue" id="anUniCuenta"></span></header><div class="tabla-cont" id="anUnidades"></div></section></div>';
+}
+
+function iniciarAnomalias() {
+  $('#anRangos').onclick = function (e) {
+    var b = e.target.closest('[data-rango]'); if (!b) return;
+    AN.rapido = b.getAttribute('data-rango'); var rr = rangoRapido(AN.rapido); AN.desde = rr[0]; AN.hasta = rr[1];
+    $('#anDesde').value = AN.desde; $('#anHasta').value = AN.hasta;
+    $$('.chip', this).forEach(function (c) { c.setAttribute('aria-pressed', String(c === b)); });
+    traerAnomalias();
+  };
+  var fechas = function () {
+    var a = $('#anDesde').value, b = $('#anHasta').value; if (!a || !b) return;
+    if (a > b) return avisar('La fecha "desde" es posterior a "hasta".', 'error');
+    AN.desde = a; AN.hasta = b; AN.rapido = ''; $$('#anRangos .chip').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+    traerAnomalias();
+  };
+  $('#anDesde').onchange = fechas; $('#anHasta').onchange = fechas;
+  $('#anPlanta').onchange = function () { AN.planta = this.value; pintarAnomalias(); };
+  $('#anTexto').oninput = function () { AN.texto = this.value; pintarAnomalias(); };
+  $('#anTodas').onchange = function () { AN.todas = this.checked; if (!AN.todas && AN.tipo === 'sin') AN.tipo = ''; pintarAnomalias(); };
+  $('#anTipos').onclick = function (e) { var b = e.target.closest('[data-tipo-an]'); if (!b) return; AN.tipo = b.getAttribute('data-tipo-an'); pintarAnomalias(); };
+  $('#anTabla').onclick = function (e) {
+    var tr = e.target.closest('tr[data-mov]'); if (!tr || !tr.getAttribute('data-mov')) return;
+    var id = tr.getAttribute('data-mov');
+    llamar('tickets', { movimiento: id }).then(function (d) { abrirRegistro(d.registro); }, function (err) { avisar('No se pudo abrir el registro: ' + err.message, 'error'); });
+  };
+  $('#anUnidades').onclick = function (e) { var b = e.target.closest('[data-pat-an]'); if (!b) return; AN.texto = b.getAttribute('data-pat-an'); $('#anTexto').value = AN.texto; pintarAnomalias(); window.scrollTo(0, 0); };
+  $('#anPdf').onclick = function () {
+    var l = anomaliasFiltradas(); if (!l.length) return avisar('No hay anomalías para exportar con esos filtros.');
+    bajar(nombreArchivo('Anomalias de flota', AN.desde, AN.hasta, 'pdf'), pdfAnomalias(l, porUnidadAn(l)), 'application/pdf', 'PDF generado con ' + l.length + ' anomalías.');
+  };
+  $('#anExcel').onclick = function () {
+    var l = anomaliasFiltradas(); if (!l.length) return avisar('No hay anomalías para exportar con esos filtros.');
+    bajar(nombreArchivo('Anomalias de flota', AN.desde, AN.hasta, 'xlsx'), armarLibro([hojaAnomalias(l), hojaUnidadesAn(porUnidadAn(l))]), TIPO_XLSX, 'Excel generado con ' + l.length + ' anomalías.');
+  };
+  if (!AN.datos || AN.clave !== AN.desde + '|' + AN.hasta) traerAnomalias(); else pintarAnomalias();
+}
+
+function traerAnomalias() {
+  var clave = AN.desde + '|' + AN.hasta;
+  AN.cargando = true; AN.error = ''; pintarAnomalias();
+  llamar('anomalias', { desde: AN.desde, hasta: AN.hasta }).then(function (d) {
+    if (clave !== AN.desde + '|' + AN.hasta) return;
+    AN.cargando = false; AN.datos = d; AN.clave = clave; pintarAnomalias();
+  }, function (err) { AN.cargando = false; AN.error = err.message; pintarAnomalias(); });
+}
+
+function pillsTipos(tipos) {
+  return tipos.length ? tipos.map(function (t) { return '<span class="pill an-' + t + '">' + esc(NOMBRE_AN[t]) + '</span>'; }).join(' ') : '<span class="pill gris">Sin clasificar</span>';
+}
+function porUnidadAn(l) {
+  var por = {};
+  l.forEach(function (x) {
+    if (!x.es) return;
+    var u = por[x.patente] || (por[x.patente] = { patente: x.patente, planta: x.planta, n: 0, tipos: {}, ultima: '' });
+    u.n++; x.tipos.forEach(function (t) { u.tipos[t] = (u.tipos[t] || 0) + 1; }); if (x.fecha > u.ultima) u.ultima = x.fecha;
+  });
+  return Object.keys(por).map(function (k) { return por[k]; }).sort(function (a, b) { return b.n - a.n || (a.patente < b.patente ? -1 : 1); });
+}
+
+function pintarAnomalias() {
+  var cont = $('#anTabla'); if (!cont) return;
+  if (AN.error) { cont.innerHTML = '<div class="vacio-grande">No se pudieron traer las anomalías: ' + esc(AN.error) + '</div>'; return; }
+  if (!AN.datos) { cont.innerHTML = '<div class="vacio-grande">Buscando…</div>'; return; }
+  // los conteos por tipo respetan planta y búsqueda, pero no el tipo elegido
+  var base = filasAnomalias().filter(function (x) {
+    var q = sinAcentos(AN.texto).trim(), qp = leerPatente(AN.texto);
+    return (!AN.planta || x.planta === AN.planta) && (!q || (qp && x.patente.indexOf(qp) > -1) || sinAcentos(x.texto + ' ' + x.chofer).indexOf(q) > -1);
+  });
+  var anom = base.filter(function (x) { return x.es; }), cuenta = {};
+  anom.forEach(function (x) { x.tipos.forEach(function (t) { cuenta[t] = (cuenta[t] || 0) + 1; }); });
+  var sinTipo = base.length - anom.length;
+  $('#anTipos').innerHTML = '<button type="button" class="chip" data-tipo-an="" aria-pressed="' + (!AN.tipo) + '">Todas <b>' + anom.length + '</b></button>' +
+    TIPOS_AN.concat([['otros']]).filter(function (t) { return cuenta[t[0]]; }).map(function (t) {
+      return '<button type="button" class="chip" data-tipo-an="' + t[0] + '" aria-pressed="' + (AN.tipo === t[0]) + '">' + esc(NOMBRE_AN[t[0]]) + ' <b>' + cuenta[t[0]] + '</b></button>';
+    }).join('') + (AN.todas && sinTipo ? '<button type="button" class="chip" data-tipo-an="sin" aria-pressed="' + (AN.tipo === 'sin') + '">Sin clasificar <b>' + sinTipo + '</b></button>' : '');
+  var l = anomaliasFiltradas(), uni = porUnidadAn(l);
+  var top = TIPOS_AN.concat([['otros']]).map(function (t) { return [t[0], cuenta[t[0]] || 0]; }).sort(function (a, b) { return b[1] - a[1]; })[0];
+  $('#anKpis').innerHTML = '<div class="kpi ale"><span>Anomalías</span><b class="num">' + anom.length + '</b> <small>' + (AN.cargando ? 'actualizando…' : 'en el período') + '</small></div>' +
+    '<div class="kpi calle"><span>Unidades afectadas</span><b class="num">' + porUnidadAn(anom).length + '</b> <small>patentes distintas</small></div>' +
+    '<div class="kpi sal"><span>Problema más frecuente</span><b class="an-top">' + (top && top[1] ? esc(NOMBRE_AN[top[0]]) : '—') + '</b> <small>' + (top && top[1] ? top[1] + (top[1] === 1 ? ' caso' : ' casos') : '') + '</small></div>';
+  $('#anResumen').textContent = l.length + (l.length === 1 ? ' anotación' : ' anotaciones') + ' del ' + fechaLarga(AN.desde) + ' al ' + fechaLarga(AN.hasta) +
+    (AN.todas ? '' : (sinTipo ? ' · hay ' + sinTipo + ' observaciones más que no parecen anomalías (tildá "Mostrar también…" para verlas)' : '')) + ' · tocá una fila para abrir el viaje';
+  var tope = 500, ver = l.slice(0, tope);
+  cont.innerHTML = ver.length ? '<table class="tabla an-tabla"><thead><tr><th>Fecha</th><th>Patente</th><th>Planta</th><th>Tipo</th><th>Anomalía</th><th>Origen</th><th>Chofer</th><th>Cargó</th></tr></thead><tbody>' +
+    ver.map(function (x) {
+      return '<tr data-mov="' + esc(x.idMov || '') + '"' + (x.idMov ? ' style="cursor:pointer"' : '') + (x.es ? '' : ' class="an-no"') + '><td class="num">' + fechaCorta(x.fecha) + '</td><td>' + patHtml(x.patente) + '</td><td>' + esc(x.planta) + '</td>' +
+        '<td class="an-tipos">' + pillsTipos(x.tipos) + '</td><td class="an-texto">' + esc(x.texto) + '</td><td class="tenue">' + esc(x.fuente) + '</td><td>' + esc(x.chofer) + '</td><td class="tenue">' + esc(x.quien) + '</td></tr>';
+    }).join('') + '</tbody></table>' + (l.length > tope ? '<div class="cuerpo nota">Se muestran ' + tope + ' de ' + l.length + ' (el PDF y el Excel las llevan todas).</div>' : '')
+    : '<div class="vacio-grande">' + (AN.cargando ? 'Buscando…' : 'No hay anomalías con esos filtros en el período.') + '</div>';
+  $('#anUniCuenta').textContent = uni.length ? uni.length + ' unidades' : '';
+  $('#anUnidades').innerHTML = uni.length ? '<table class="tabla justa"><thead><tr><th>Patente</th><th>Planta</th><th class="der">Anomalías</th><th>Tipos</th><th>Última</th></tr></thead><tbody>' +
+    uni.slice(0, 30).map(function (u) {
+      return '<tr><td><button class="btn-link" type="button" data-pat-an="' + esc(u.patente) + '" title="Ver sus anomalías">' + patHtml(u.patente) + '</button></td><td>' + esc(u.planta) + '</td><td class="der num"><b>' + u.n + '</b></td>' +
+        '<td>' + Object.keys(u.tipos).sort(function (a, b) { return u.tipos[b] - u.tipos[a]; }).map(function (t) { return '<span class="pill an-' + t + '">' + esc(NOMBRE_AN[t]) + ' ' + u.tipos[t] + '</span>'; }).join(' ') + '</td>' +
+        '<td class="num">' + fechaCorta(u.ultima) + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<div class="vacio-grande">Sin anomalías en el período.</div>';
+}
+
+/* ---------- exportar ---------- */
+function filtrosAnTexto() {
+  return [AN.planta || 'Todas las plantas', AN.tipo ? 'Tipo: ' + NOMBRE_AN[AN.tipo] : '', AN.texto.trim() ? 'Búsqueda: "' + AN.texto.trim() + '"' : ''].filter(Boolean).join(' · ');
+}
+function hojaAnomalias(l) {
+  return {
+    nombre: 'Anomalias',
+    titulos: ['Fecha', 'Patente', 'Planta', 'Tipo', 'Otros tipos', 'Anomalía', 'Origen', 'Chofer', 'Cargó'],
+    anchos: [11.5, 12, 15, 24, 30, 80, 26, 28, 22],
+    filas: l.map(function (x) {
+      return [XL.fecha(x.fecha), x.patente, x.planta, x.tipos.length ? NOMBRE_AN[x.tipos[0]] : 'Sin clasificar', x.tipos.slice(1).map(function (t) { return NOMBRE_AN[t]; }).join(', '), x.texto, x.fuente, x.chofer, x.quien];
+    })
+  };
+}
+function hojaUnidadesAn(uni) {
+  return {
+    nombre: 'Por unidad',
+    titulos: ['Patente', 'Planta', 'Anomalías', 'Tipos', 'Última'],
+    anchos: [12, 15, 11, 70, 11.5],
+    filas: uni.map(function (u) {
+      return [u.patente, u.planta, u.n, Object.keys(u.tipos).map(function (t) { return NOMBRE_AN[t] + ' (' + u.tipos[t] + ')'; }).join(', '), XL.fecha(u.ultima)];
+    })
+  };
+}
+/** PDF horizontal: tabla con la anomalía en varios renglones (no se corta el texto) y, al final, el resumen por unidad. */
+function pdfAnomalias(l, uni) {
+  var pdf = new Pdf(842, 595), m = 28, ancho = 842 - 2 * m;
+  var periodo = AN.desde === AN.hasta ? fechaLarga(AN.desde) : fechaLarga(AN.desde) + ' al ' + fechaLarga(AN.hasta);
+  pdfBanda(pdf, m, 52, 'Anomalías de flota', 'Control de Unidades Livianas', periodo, filtrosAnTexto() + ' · ' + l.length + ' anotaciones');
+  var cols = [{ t: 'Fecha', w: 50 }, { t: 'Patente', w: 56 }, { t: 'Planta', w: 70 }, { t: 'Tipo', w: 112 }, { t: 'Anomalía', w: 300 }, { t: 'Origen', w: 92 }, { t: 'Chofer', w: 106 }];
+  var tam = 7.5, renglon = 10, y = 64;
+  var cab = function () {
+    pdf.rect(m, y, ancho, 15, PDF_C.marca);
+    var cx = m; cols.forEach(function (c) { pdf.texto(cx + 5, y + 11, c.t, { tam: tam, negrita: true, color: PDF_C.blanco, max: c.w - 8 }); cx += c.w; });
+    y += 15;
+  };
+  cab();
+  l.forEach(function (x, i) {
+    var lineas = pdf.renglones(x.texto, tam, cols[4].w - 10).slice(0, 6), alto = Math.max(1, lineas.length) * renglon + 5;
+    if (y + alto > pdf.h - 40) { pdf.nueva(); y = 30; cab(); }
+    if (i % 2) pdf.rect(m, y, ancho, alto, [248, 249, 251]);
+    var cx = m, vals = [fechaLarga(x.fecha), x.patente, x.planta, x.tipos.length ? x.tipos.map(function (t) { return NOMBRE_AN[t]; }).join(', ') : 'Sin clasificar', null, x.fuente, x.chofer];
+    cols.forEach(function (c, k) {
+      if (k === 4) lineas.forEach(function (ln, j) { pdf.texto(cx + 5, y + 9 + j * renglon, ln, { tam: tam, max: c.w - 8 }); });
+      else pdf.texto(cx + 5, y + 9, vals[k], { tam: tam, max: c.w - 8, negrita: k === 1 });
+      cx += c.w;
+    });
+    y += alto;
+  });
+  pdf.linea(m, y, m + ancho, y, PDF_C.linea);
+  if (uni.length) {
+    if (y + 60 > pdf.h - 40) { pdf.nueva(); y = 30; } else y += 22;
+    pdf.texto(m, y, 'Unidades con más anomalías', { tam: 11, negrita: true, color: PDF_C.tinta }); y += 8;
+    pdfTabla(pdf, [{ t: 'Patente', w: 70 }, { t: 'Planta', w: 90 }, { t: 'Anomalías', w: 60, al: 'der' }, { t: 'Tipos', w: 500 }, { t: 'Última', w: 66 }],
+      uni.map(function (u) { return [u.patente, u.planta, String(u.n), Object.keys(u.tipos).map(function (t) { return NOMBRE_AN[t] + ' (' + u.tipos[t] + ')'; }).join(', '), fechaLarga(u.ultima)]; }),
+      { x: m, y: y, alto: 13, tam: 7.5, arriba: 30, fondo: 40 });
+  }
+  return pdf.generar('Anomalías de flota ' + periodo, pdfPie(pdf, m));
+}
+
 /* ============================================================ navegación, ingreso y arranque */
 /* Íconos del menú (trazos simples, se ven bien en cualquier pantalla). */
 function ico(d, extra) { return '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>'; }
@@ -4728,7 +4982,8 @@ var ICONOS = {
   panel: ico('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
   datos: ico('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'),
   usuarios: ico('<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.4.6 4 2.4 4 5.4"/>'),
-  historial: ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')
+  historial: ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  anomalias: ico('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>')
 };
 var esPantallaCarga = function (v) { return v === 'salidas' || v === 'llegadas' || v === 'combustible'; };
 /* Menú en el orden en que se usa. "grupo" abre un título nuevo en el menú lateral. */
@@ -4742,6 +4997,7 @@ var VISTAS = {
   movimientos: { titulo: 'Movimientos', grupo: 'Consultas', html: vistaMovimientos, iniciar: iniciarMovimientos, pintar: pintarMovimientos },
   alertas: { titulo: 'Alertas', html: vistaAlertas, iniciar: iniciarAlertas, pintar: pintarAlertas, quien: function () { return esJefe() || !puedeCargar(); } },
   panel: { titulo: 'Panel', html: vistaPanel, iniciar: iniciarPanel, pintar: function () {}, quien: function () { return esJefe() || !puedeCargar(); } },
+  anomalias: { titulo: 'Anomalías flota', html: vistaAnomalias, iniciar: iniciarAnomalias, pintar: function () {}, quien: esAdmin },
   datos: { titulo: 'Datos base', grupo: 'Administración', html: vistaDatos, iniciar: iniciarDatos, pintar: pintarDatos, quien: esJefe },
   usuarios: { titulo: 'Usuarios', html: vistaUsuarios, iniciar: iniciarUsuarios, pintar: pintarUsuarios, quien: esJefe },
   historial: { titulo: 'Historial', html: vistaHistorial, iniciar: iniciarHistorial, pintar: refrescarHistorial, quien: esJefe }
@@ -4925,6 +5181,7 @@ function abrirAyuda() {
     paso('Un chofer que no figura', 'Entrá a Choferes, escribí apellido y nombre y tocá "Agregar chofer".') +
     paso('Avisar un problema de la unidad', 'Escribilo en "Novedad para taller" al cargar la llegada. La unidad queda marcada hasta que un supervisor lo resuelva.') +
     paso('Buscar', 'En el buscador de patentes también podés escribir el apellido del chofer para encontrar la unidad que tiene en la calle.') +
+    (esAdmin() ? paso('Anomalías de flota (sólo administrador)', 'En el menú, ANOMALÍAS FLOTA junta lo que anota seguridad en salidas y llegadas, las novedades de taller y las observaciones de tickets, clasificado por tipo (daños, frenos, ruedas, combustible, etc.). Se filtra por fecha, planta, tipo o patente y se exporta a PDF o Excel.') : '') +
     '<div class="ayuda" style="margin-top:12px"><span><kbd>F2</kbd> nueva carga</span><span><kbd>Enter</kbd> avanzar y guardar</span><span><kbd>F4</kbd> sólo combustible</span><span><kbd>Esc</kbd> cancelar</span></div>'
     : paso('Tu usuario es de solo consulta', 'Podés ver Vehículos, Choferes, Movimientos, Alertas y el Panel, y exportar a PDF o Excel. No podés cargar ni modificar datos.') +
       paso('Ver una unidad', 'Tocá cualquier patente para abrir su ficha con el historial.');
