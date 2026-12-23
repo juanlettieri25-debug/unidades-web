@@ -1162,9 +1162,14 @@ function esAdmin() { return E.usuario && E.usuario.rol === 'ADMIN'; }
 function puedeCargar() { return E.usuario && E.usuario.rol !== 'CONSULTA'; }
 function total(r) { return typeof r.kmIni === 'number' && typeof r.kmFin === 'number' && r.kmFin > r.kmIni ? r.kmFin - r.kmIni : ''; }
 function unidad(p) { return E.unidades[p] || null; }
-/** Salida sin llegada de hace más de diasMaxCalle días (1 por defecto): se considera un error de carga y no se cuenta. */
+/** Horas para el cierre automático: cada planta puede tener su propio plazo (cierrePlanta); si no, vale el general. */
+function horasCierre(planta) {
+  var propio = (E.config.cierrePlanta || {})[planta], h = Number(propio !== undefined ? propio : E.config.horasCierreAuto);
+  return isNaN(h) ? 24 : h;
+}
+/** Salida sin llegada que ya pasó el plazo de su planta: se considera un error de carga y no se cuenta. */
 function vencido(r) {
-  return r.estado === ESTADO.ABIERTO && !!r.fecha && minutosEntre(r.fecha, r.salida || '00:00', hoy(), ahoraHM()) > E.config.diasMaxCalle * 1440;
+  return r.estado === ESTADO.ABIERTO && !!r.fecha && minutosEntre(r.fecha, r.salida || '00:00', hoy(), ahoraHM()) > Math.max(E.config.diasMaxCalle * 1440, horasCierre(r.planta) * 60);
 }
 /** Avisa en vivo lo último que hizo otra persona (si fueron varias cosas juntas, la más reciente). */
 function avisarOtros(ult) {
@@ -1547,7 +1552,7 @@ function vistaGarita() {
       '<div id="gForm"></div><div id="gRapidas" class="rapidas" hidden></div><div id="gHecho"></div>' +
     '</div></section>';
   var calle = '<section class="tarjeta"><header><h2 id="gCalleTitulo">Tocá el vehículo que volvió</h2><span class="tenue num" id="gCalleCuenta"></span><span class="espacio"></span>' +
-      '<span class="tenue nota-cierre">Si no se carga la llegada, el sistema cierra el viaje solo a las ' + esc(E.config.horasCierreAuto || 48) + ' h</span></header><div class="lista-calle" id="gCalle"></div></section>';
+      '<span class="tenue nota-cierre" id="gNotaCierre">' + esc(notaCierre()) + '</span></header><div class="lista-calle" id="gCalle"></div></section>';
   var hoyS = '<section class="tarjeta"><header><h2 id="gHoyTitulo">Movimientos de hoy</h2><span class="tenue num" id="gHoyCuenta"></span><span class="espacio"></span>' +
       '<button class="btn" type="button" id="gPdf" title="Descargar la planilla de hoy en PDF">Parte del día en PDF</button>' +
       '<input class="entrada" id="gFiltro" style="width:220px" placeholder="Filtrar por patente o chofer" aria-label="Filtrar movimientos de hoy"></header>' +
@@ -1647,6 +1652,7 @@ function pintarGarita() {
     $('#gCalleTitulo').textContent = 'Tocá el vehículo que volvió'; var nc = $('.nota-cierre'); if (nc) nc.hidden = false;
     $('#gCalleCuenta').textContent = calle.length + (calle.length === 1 ? ' en la calle' : ' en la calle');
     // una línea por vehículo: patente, chofer y a qué hora salió. Nada más.
+    if ($('#gNotaCierre')) $('#gNotaCierre').textContent = notaCierre();
     $('#gCalle').innerHTML = calle.length ? calle.map(function (r) {
       var cuando = r.fecha === h ? r.salida : (r.fecha === ayer() ? 'ayer ' : fechaCorta(r.fecha) + ' ') + r.salida;
       return '<button type="button" class="fila-calle' + (esNuevoDeOtro(r.id) ? ' de-otro' : '') + '" data-id="' + esc(r.id) + '" title="Cargar la llegada de ' + esc(r.patente) + '">' +
@@ -1703,6 +1709,14 @@ function elegirUnidad(p) {
   }
   if (G.tipo === 'llegada' && !ab) return formSoloLlegada(p);   // no figura en la calle: se registra sólo la llegada
   if (ab) formLlegada(ab); else formSalida(p);
+}
+
+/** Plazo del cierre automático que ve la garita: el de su planta; viendo todas, el general y las plantas con plazo propio. */
+function notaCierre() {
+  var propias = E.config.cierrePlanta || {}, txt = function (h) { return h > 0 ? 'a las ' + h + ' h' : 'nunca'; };
+  if (E.planta) return horasCierre(E.planta) > 0 ? 'Si no se carga la llegada, el sistema cierra el viaje solo ' + txt(horasCierre(E.planta)) : '';
+  return 'Si no se carga la llegada, el sistema cierra el viaje solo ' + txt(horasCierre('')) +
+    Object.keys(propias).map(function (p) { return ' (' + p + ': ' + txt(horasCierre(p)) + ')'; }).join('');
 }
 
 function tirasUnidad(p) {
@@ -4346,7 +4360,8 @@ function guardarViajeAtrasado() {
   if (!lle) {
     // sin llegada sólo si salió hace menos de lo que tarda el cierre automático (si no, el sistema lo cerraría enseguida)
     var horas = (Date.now() - fechaDe(d).getTime() - (Number(sal.substr(0, 2)) * 60 + Number(sal.substr(3, 2))) * 60000) / 3600000;
-    if (horas >= (Number(E.config.horasCierreAuto) || 24)) return marcarMal('aLlegada', 'Falta la hora de llegada.');
+    var plazo = horasCierre($('#sPlanta') ? $('#sPlanta').value : E.planta);
+    if (plazo > 0 && horas >= plazo) return marcarMal('aLlegada', 'Falta la hora de llegada.');
     if (G.confirma !== 'sinlle') { G.confirma = 'sinlle'; $('#gMsg').textContent = 'No cargaste la llegada: el viaje va a quedar EN LA CALLE. Si ya volvió, cargá la hora; si no, apretá Enter otra vez.'; $('#aLlegada').focus(); return false; }
   }
   var duda = a !== '' && b !== '' && b <= a ? 'El km final no supera al inicial.' : a !== '' && b !== '' && b - a > E.config.kmMaxViaje ? 'El recorrido da ' + entero(b - a) + ' km.' : '';
