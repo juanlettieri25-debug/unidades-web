@@ -605,6 +605,12 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 .pt-filtros { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pt-filtros select { width: 180px; }
 .pt-tipo { min-width: 130px; padding: 4px 6px; }
+.pt-site { width: 150px; padding: 4px 8px; text-transform: uppercase; }
+.im-archivo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.im-archivo label { cursor: pointer; }
+.im-oculto { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.im-oculto:focus-visible + span { outline: 2px solid currentColor; outline-offset: 3px; }
+.im-prev { max-height: 34vh; overflow: auto; margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -678,7 +684,7 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 <div id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
 <script>
-window.UL_VERSION = '35a686e270';
+window.UL_VERSION = 'd79636e252';
 (function () {
 'use strict';
 /* Logo del sistema (preparado a partir de la imagen que pasó el usuario). png: para la pantalla; pdf: para el encabezado de los PDF. */
@@ -1246,7 +1252,7 @@ function escribir(accion, datos) {
 }
 
 function aplicar(d) {
-  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7], tipo: u[8] || '' }; };
+  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7], tipo: u[8] || '', site: u[9] || '' }; if (u.length > 9) E.conSite = true; };
   if (d.unidades) { E.unidades = {}; d.unidades.forEach(ponerUnidad); }
   // la base manda sólo las unidades que cambiaron desde la última sincronización (uHasta): se suman a las que ya están
   if (d.unidadesCambio) d.unidadesCambio.forEach(ponerUnidad);
@@ -3990,7 +3996,7 @@ function actualizarSiLibre() {
  *   - Seguridad: sólo puede AGREGAR (la unidad queda en su planta). No modifica ni da de baja: eso es de los jefes.
  *   - Supervisor / administrador: además eligen la planta y, más abajo, siguen teniendo el tablero de novedades de taller.
  * La base valida todo de nuevo (acción altaUnidad): formato de patente, que no exista, planta y listas. */
-var PT = { buscar: '', ultima: '', tipo: '', planta: '' };
+var PT = { buscar: '', ultima: '', tipo: '', planta: '', site: '' };
 
 function patenteFormatoOk(p) { return /^([A-Z]{3}[0-9]{3}|[A-Z]{2}[0-9]{3}[A-Z]{2}|[A-Z][0-9]{3}[A-Z]{3}|[0-9]{3}[A-Z]{3})$/.test(p); }
 function plantaParaAlta() { return E.usuario.rol === 'SEGURIDAD' && E.usuario.planta ? E.usuario.planta : (E.planta || ''); }
@@ -4011,7 +4017,7 @@ function vistaPatentes() {
     '<div id="ptHecho"></div></div></section>' : '';
   var lista = '<section class="tarjeta"><header><h2>Vehículos ' + (E.planta ? 'de ' + esc(E.planta) : 'cargados') + '</h2><span class="tenue num" id="ptCuenta"></span><span class="espacio"></span>' +
     '<input class="entrada" id="ptBuscar" style="width:220px" placeholder="Buscar patente, servicio o chofer" aria-label="Buscar vehículos" value="' + esc(PT.buscar) + '"></header>' +
-    (esAdmin() ? '<div class="cuerpo pt-filtros"><div class="chips" id="ptTipos"></div><span class="espacio"></span>' + (E.planta ? '' : '<select class="entrada" id="ptPlantaF" aria-label="Filtrar por planta">' + opciones(E.listas.plantas, PT.planta, 'Todas las plantas') + '</select>') + '<button class="btn chico" type="button" id="ptExcel">Clasificar desde Excel</button></div>' : '') +
+    (esAdmin() ? '<div class="cuerpo pt-filtros"><div class="chips" id="ptTipos"></div><span class="espacio"></span>' + (E.planta ? '' : '<select class="entrada" id="ptPlantaF" aria-label="Filtrar por planta">' + opciones(E.listas.plantas, PT.planta, 'Todas las plantas') + '</select>') + '<select class="entrada" id="ptSiteF" aria-label="Filtrar por site" hidden></select><button class="btn" type="button" id="ptBajar">Descargar planilla</button><button class="btn primario" type="button" id="ptExcel">Importar tipo y site</button></div>' : '') +
     '<div class="tabla-cont" id="ptLista"></div></section>';
   var nov = esJefe() ? '<details class="tarjeta" id="ptNovedades"' + (E.novedades.some(function (n) { return n.estado !== 'RESUELTA'; }) ? ' open' : '') + '>' +
     '<summary class="resumen-nov"><h2>Novedades de taller</h2><span class="tenue num" id="ptNovCuenta"></span></summary>' + vistaNovedades() + '</details>' : '';
@@ -4054,8 +4060,10 @@ function iniciarPatentes() {
   if ($('#ptTipos')) {   // sólo administrador: filtrar y clasificar por tipo
     $('#ptTipos').onclick = function (e) { var b = e.target.closest('[data-t]'); if (b) { PT.tipo = b.getAttribute('data-t'); pintarListaPatentes(); } };
     if ($('#ptPlantaF')) $('#ptPlantaF').onchange = function () { PT.planta = this.value; pintarListaPatentes(); };
-    $('#ptExcel').onclick = clasificarPegando;
+    $('#ptSiteF').onchange = function () { PT.site = this.value; pintarListaPatentes(); };
+    $('#ptExcel').onclick = importarVehiculos; $('#ptBajar').onclick = bajarPlanillaVehiculos;
     $('#ptLista').onchange = function (e) {
+      var st = e.target.closest('input[data-site-de]'); if (st) return guardarSiteEscrito(st);
       var s = e.target.closest('select[data-tipo-de]'); if (!s) return;
       var p = s.getAttribute('data-tipo-de'), antes = unidad(p).tipo || ''; s.disabled = true;
       guardarTiposDe([{ patente: p, tipo: s.value }]).then(function () { avisar(p + ': ' + (unidad(p).tipo || 'sin tipo') + '.'); }, function (err) { s.disabled = false; s.value = antes; avisar('No se pudo cambiar el tipo: ' + err.message, 'error'); });
@@ -4107,24 +4115,27 @@ function pintarListaPatentes() {
   var todas = Object.keys(E.unidades).map(function (k) { return E.unidades[k]; }).filter(function (u) { return !E.planta || u.planta === E.planta; });
   var adm = esAdmin() && !!$('#ptTipos');
   if (adm) {
-    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ptLista select')) return;   // eligiendo un tipo: no se redibuja
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ptLista select, #ptLista input')) return;   // eligiendo un tipo o escribiendo un site: no se redibuja
     if (PT.planta && !E.planta) todas = todas.filter(function (u) { return u.planta === PT.planta; });
     var n = {}; todas.forEach(function (u) { var k = u.tipo || '-'; n[k] = (n[k] || 0) + 1; });
     $('#ptTipos').innerHTML = [['', 'Todos', todas.length]].concat(tiposLista().map(function (t) { return [t[0], t[0], n[t[0]] || 0]; }), [['-', 'Sin tipo', n['-'] || 0]]).map(function (x) { return '<button type="button" class="chip" data-t="' + esc(x[0]) + '" aria-pressed="' + (PT.tipo === x[0]) + '">' + esc(x[1]) + ' <b>' + x[2] + '</b></button>'; }).join('');
     if (PT.tipo) todas = todas.filter(function (u) { return PT.tipo === '-' ? !u.tipo : u.tipo === PT.tipo; });
+    var sites = sitesUsados(); if (PT.site && PT.site !== '-' && sites.indexOf(PT.site) < 0) PT.site = '';
+    $('#ptSiteF').hidden = !sites.length; if (!sites.length) PT.site = ''; $('#ptSiteF').innerHTML = selectorSites(PT.site);
+    if (PT.site) todas = todas.filter(function (u) { return PT.site === '-' ? !u.site : u.site === PT.site; });
   }
   var l = todas.filter(function (u) {
-    return !q || (qp && u.patente.indexOf(qp) > -1) || sinAcentos([u.servicio, u.chofer, u.estado, u.planta].join(' ')).indexOf(q) > -1;
+    return !q || (qp && u.patente.indexOf(qp) > -1) || sinAcentos([u.servicio, u.chofer, u.estado, u.planta, adm ? u.site : ''].join(' ')).indexOf(q) > -1;
   }).sort(function (a, b) { return a.patente === PT.ultima ? -1 : b.patente === PT.ultima ? 1 : a.patente < b.patente ? -1 : 1; });
   $('#ptCuenta').textContent = q ? l.length + ' de ' + todas.length : todas.length;
-  var max = 60, ver = l.slice(0, max);
-  cont.innerHTML = ver.length ? '<table class="tabla"><thead><tr><th>Patente</th>' + (adm ? '<th>Tipo</th>' : '') + '<th>Planta</th><th>Servicio</th><th>Combustible</th><th class="num">Km</th><th>Chofer habitual</th><th>Estado</th></tr></thead><tbody>' +
+  PT.vistos = l; var max = 60, ver = l.slice(0, max), conSite = adm && E.conSite;
+  cont.innerHTML = ver.length ? '<table class="tabla"><thead><tr><th>Patente</th>' + (adm ? '<th>Tipo</th>' : '') + (conSite ? '<th>Site</th>' : '') + '<th>Planta</th><th>Servicio</th><th>Combustible</th><th class="num">Km</th><th>Chofer habitual</th><th>Estado</th></tr></thead><tbody>' +
     ver.map(function (u) {
       var ab = abiertoDe(u.patente);
       var est = ab ? '<span class="pill calle">En la calle</span>' : u.estado && u.estado !== 'ACTIVA' ? '<span class="pill rojo">' + esc(u.estado) + '</span>' : '<span class="pill ok">En planta</span>';
-      return '<tr' + (u.patente === PT.ultima ? ' class="de-otro"' : '') + '><td>' + patHtml(u.patente) + '</td>' + (adm ? '<td><select class="entrada pt-tipo" data-tipo-de="' + esc(u.patente) + '" aria-label="Tipo de ' + esc(u.patente) + '">' + opciones(tiposLista().map(function (t) { return t[0]; }), u.tipo, '— sin tipo —') + '</select></td>' : '') + '<td>' + esc(u.planta || '—') + '</td><td>' + esc(u.servicio || '—') + '</td><td>' + esc(u.producto || '—') + '</td>' +
+      return '<tr' + (u.patente === PT.ultima ? ' class="de-otro"' : '') + '><td>' + patHtml(u.patente) + '</td>' + (adm ? '<td><select class="entrada pt-tipo" data-tipo-de="' + esc(u.patente) + '" aria-label="Tipo de ' + esc(u.patente) + '">' + opciones(tiposLista().map(function (t) { return t[0]; }), u.tipo, '— sin tipo —') + '</select></td>' : '') + (conSite ? '<td><input class="entrada pt-site" list="ptSites" maxlength="60" autocomplete="off" data-site-de="' + esc(u.patente) + '" value="' + esc(u.site) + '" placeholder="—" aria-label="Site de ' + esc(u.patente) + '"></td>' : '') + '<td>' + esc(u.planta || '—') + '</td><td>' + esc(u.servicio || '—') + '</td><td>' + esc(u.producto || '—') + '</td>' +
         '<td class="num">' + (u.km === '' || u.km === null || u.km === undefined ? '—' : esc(Number(u.km).toLocaleString('es-AR'))) + '</td><td>' + esc(u.chofer || '—') + '</td><td>' + est + '</td></tr>';
-    }).join('') + '</tbody></table>' + (l.length > max ? '<div class="cuerpo nota">Se muestran ' + max + ' de ' + l.length + '. Escribí parte de la patente para encontrarla.</div>' : '')
+    }).join('') + '</tbody></table>' + (conSite ? '<datalist id="ptSites">' + sitesUsados().map(function (s) { return '<option value="' + esc(s) + '">'; }).join('') + '</datalist>' : '') + (l.length > max ? '<div class="cuerpo nota">Se muestran ' + max + ' de ' + l.length + '. Escribí parte de la patente para encontrarla.</div>' : '')
     : '<div class="vacio-grande">' + (q ? 'Ninguna patente coincide con "' + esc(PT.buscar) + '".' + (qp.length >= 6 && puedeCargar() ? ' Si no está, agregala arriba.' : '') : 'No hay vehículos cargados.') + '</div>';
 }
 
@@ -5244,7 +5255,7 @@ function pdfAnomalias(l, uni) {
  *   - Se suman TODOS los litros y TODOS los km del período y recién ahí se divide. Un viaje suelto engaña: el tanque no siempre se llena.
  *   - GNC no se promedia: una unidad que cargó GNC en el período queda afuera entera (parte de sus km los hizo a gas).
  *   - Un viaje sin km válido no entra ni con sus litros: si no, el consumo daría de más. Queda en "Datos a revisar". */
-var AU = { pestana: 'consumo', rapido: 'mes', desde: '', hasta: '', planta: '', tipo: '', texto: '', estado: '', regs: null, hist: null, histMas: false, cargando: false, error: '' };
+var AU = { pestana: 'consumo', rapido: 'mes', desde: '', hasta: '', planta: '', tipo: '', site: '', texto: '', estado: '', regs: null, hist: null, histMas: false, cargando: false, error: '' };
 var MIN_CARGAS = 3, MIN_KM = 300, LITROS_CAMION = 600, KM_DIA = 1000;   // más de 1.000 km por día de viaje es un error de odómetro
 function diasDeViaje(r) { return r.fechaLle && r.fechaLle > r.fecha ? Math.round((fechaDe(r.fechaLle) - fechaDe(r.fecha)) / 86400000) + 1 : 1; }
 var ESTADOS_CO = { alto: ['Consumo alto', 'rojo'], bajo: ['Por debajo', 'calle'], ok: ['Normal', 'ok'], sintipo: ['Falta el tipo', 'gris'], sinrango: ['Sin rango', 'gris'], pocos: ['Pocos datos', 'gris'], gnc: ['Usa GNC', 'gris'], sincarga: ['Sin cargas', 'gris'] };
@@ -5264,7 +5275,7 @@ function calcularConsumo(regs) {
   var anota = function (r, motivo, tapa) { revisar.push({ r: r, motivo: motivo, fuera: !!tapa }); };
   regs.forEach(function (r) {
     if (r.estado === 'ANULADO') return;
-    var un = unidad(r.patente) || {}, u = por[r.patente] || (por[r.patente] = { patente: r.patente, tipo: un.tipo || '', planta: un.planta || r.planta || '', km: 0, litros: 0, importe: 0, viajes: 0, cargas: 0, gnc: esGnc(un.producto), fuera: 0, detalle: [] });
+    var un = unidad(r.patente) || {}, u = por[r.patente] || (por[r.patente] = { patente: r.patente, tipo: un.tipo || '', site: un.site || '', planta: un.planta || r.planta || '', km: 0, litros: 0, importe: 0, viajes: 0, cargas: 0, gnc: esGnc(un.producto), fuera: 0, detalle: [] });
     if (esGnc(r.producto)) u.gnc = true;
     if (r.estado === ESTADO.ABIERTO) return;                       // todavía no volvió: entra cuando se cargue la llegada
     var km = total(r), lit = typeof r.litros === 'number' && r.litros > 0 ? r.litros : 0, motivo = '';
@@ -5307,6 +5318,7 @@ function vistaAuditoria() {
     '<label class="campo c2"><span>Hasta</span><input type="date" id="auHasta" value="' + AU.hasta + '"></label>' +
     '<label class="campo c3"><span>Planta</span><select id="auPlanta">' + opciones(E.listas.plantas, AU.planta, 'Todas') + '</select></label>' +
     '<label class="campo c2"><span>Tipo de vehículo</span><select id="auTipo">' + selectorTipos(AU.tipo) + '</select></label>' +
+    (sitesUsados().length ? '<label class="campo c2"><span>Site</span><select id="auSite">' + selectorSites(AU.site) + '</select></label>' : '') +
     '<label class="campo c3"><span>Patente</span><input id="auTexto" value="' + esc(AU.texto) + '" placeholder="Buscar"></label></div></div></section><div id="auCuerpo"></div></div>';
 }
 function selectorTipos(v) {
@@ -5329,11 +5341,12 @@ function iniciarAuditoria() {
   $('#auDesde').onchange = fechas; $('#auHasta').onchange = fechas;
   $('#auPlanta').onchange = function () { AU.planta = this.value; pintarAuditoria(); };
   $('#auTipo').onchange = function () { AU.tipo = this.value; pintarAuditoria(); };
+  if ($('#auSite')) $('#auSite').onchange = function () { AU.site = this.value; pintarAuditoria(); }; else AU.site = '';
   $('#auTexto').oninput = function () { AU.texto = this.value; pintarAuditoria(); };
   $('#auCuerpo').onclick = function (e) {
     var b = e.target.closest('[data-au-est]'); if (b) { AU.estado = b.getAttribute('data-au-est'); return pintarAuditoria(); }
     if (e.target.closest('#auRangosTipo')) return editarRangos();
-    if (e.target.closest('#auClasificar')) return clasificarPegando();
+    if (e.target.closest('#auClasificar')) return importarVehiculos();
     if (e.target.closest('[data-ficha], select')) return;
     var v = e.target.closest('tr[data-au-u]'); if (v) return abrirConsumo(v.getAttribute('data-au-u'));
     var r = e.target.closest('tr[data-au-r]'); if (r) abrirPorId(r.getAttribute('data-au-r'));
@@ -5352,7 +5365,7 @@ function traerAuditoria() {
 }
 function pasaAu(patente, planta) {
   var u = unidad(patente) || {}, q = leerPatente(AU.texto);
-  return (!AU.planta || (planta || u.planta) === AU.planta) && (!AU.tipo || (AU.tipo === '-' ? !u.tipo : u.tipo === AU.tipo)) && (!q || patente.indexOf(q) > -1);
+  return (!AU.planta || (planta || u.planta) === AU.planta) && (!AU.tipo || (AU.tipo === '-' ? !u.tipo : u.tipo === AU.tipo)) && (!AU.site || (AU.site === '-' ? !u.site : u.site === AU.site)) && (!q || patente.indexOf(q) > -1);
 }
 function datosAuditoria() {
   var c = calcularConsumo(AU.regs || []);
@@ -5371,21 +5384,21 @@ function pintarAuditoria() {
 }
 function pillConsumo(e) { return '<span class="pill ' + ESTADOS_CO[e][1] + '">' + ESTADOS_CO[e][0] + '</span>'; }
 function htmlConsumo(d) {
-  var cuenta = {}; d.unidades.forEach(function (u) { cuenta[u.estado] = (cuenta[u.estado] || 0) + 1; });
+  var cuenta = {}, cs = sitesUsados().length > 0; d.unidades.forEach(function (u) { cuenta[u.estado] = (cuenta[u.estado] || 0) + 1; });
   var l = d.unidades.filter(function (u) { return !AU.estado || u.estado === AU.estado; }), sinTipo = Object.keys(E.unidades).filter(function (p) { return !E.unidades[p].tipo && E.unidades[p].estado !== 'BAJA'; }).length;
   var html = '<div class="kpis au-kpis">' + tiposLista().filter(function (t) { return d.unidades.some(function (u) { return u.tipo === t[0]; }); }).map(function (t) {
     var suyos = d.unidades.filter(function (u) { return u.tipo === t[0]; }), g = promedioDe(suyos), gas = suyos.filter(function (u) { return u.gnc; }).length;
     var mal = g.consumo !== null && conRango(t) && (g.consumo > Number(t[2]) || g.consumo < Number(t[1]));
     return '<div class="kpi' + (mal ? ' ale' : '') + '"><span>' + esc(t[0]) + '</span><b class="num">' + (g.consumo === null ? '—' : uno(g.consumo)) + '</b> <small>l/100 km · ' + (conRango(t) ? 'normal ' + rangoTxt(t) : 'sin rango definido') + (g.n ? ' · ' + g.n + (g.n === 1 ? ' vehículo' : ' vehículos') : gas ? ' · ' + (gas === suyos.length ? 'todos usan GNC' : gas + ' usan GNC') : ' · pocos datos') + '</small></div>';
   }).join('') + '</div>';
-  if (sinTipo) html += '<div class="tira au-tira"><span><b>' + sinTipo + (sinTipo === 1 ? ' vehículo no tiene' : ' vehículos no tienen') + ' tipo.</b> Sin el tipo se calcula el consumo, pero no se puede saber si está bien o mal.</span><button class="btn chico" type="button" id="auClasificar">Clasificar desde Excel</button></div>';
+  if (sinTipo) html += '<div class="tira au-tira"><span><b>' + sinTipo + (sinTipo === 1 ? ' vehículo no tiene' : ' vehículos no tienen') + ' tipo.</b> Sin el tipo se calcula el consumo, pero no se puede saber si está bien o mal.</span><button class="btn chico" type="button" id="auClasificar">Importar tipo y site</button></div>';
   html += '<section class="tarjeta"><header><h2>Consumo por vehículo</h2><div class="chips"><button type="button" class="chip" data-au-est="" aria-pressed="' + !AU.estado + '">Todos <b>' + d.unidades.length + '</b></button>' +
     Object.keys(ESTADOS_CO).filter(function (k) { return cuenta[k]; }).map(function (k) { return '<button type="button" class="chip" data-au-est="' + k + '" aria-pressed="' + (AU.estado === k) + '">' + ESTADOS_CO[k][0] + ' <b>' + cuenta[k] + '</b></button>'; }).join('') +
     '</div><span class="espacio"></span><button class="btn chico" type="button" id="auRangosTipo">Rangos por tipo</button></header>' +
     '<div class="cuerpo nota" style="padding-bottom:0">Consumo = (litros ÷ km) × 100, con todos los litros y km del ' + fechaLarga(AU.desde) + ' al ' + fechaLarga(AU.hasta) + '. Tocá un vehículo para ver sus viajes.</div>' +
-    '<div class="tabla-cont">' + (l.length ? '<table class="tabla"><thead><tr><th>Patente</th><th>Tipo</th><th>Planta</th><th class="der">Viajes</th><th class="der">Km</th><th class="der">Cargas</th><th class="der">Litros</th><th class="der">Litros cada 100 km</th><th>Normal</th><th>Estado</th></tr></thead><tbody>' +
+    '<div class="tabla-cont">' + (l.length ? '<table class="tabla"><thead><tr><th>Patente</th><th>Tipo</th>' + (cs ? '<th>Site</th>' : '') + '<th>Planta</th><th class="der">Viajes</th><th class="der">Km</th><th class="der">Cargas</th><th class="der">Litros</th><th class="der">Litros cada 100 km</th><th>Normal</th><th>Estado</th></tr></thead><tbody>' +
     l.slice(0, 500).map(function (u) {
-      return '<tr data-au-u="' + esc(u.patente) + '"><td>' + patHtml(u.patente) + '</td><td>' + esc(u.tipo || '—') + '</td><td>' + esc(u.planta) + '</td><td class="der num">' + u.viajes + '</td><td class="der num">' + entero(u.km) + '</td><td class="der num">' + u.cargas + '</td><td class="der num">' + decimal(Math.round(u.litros * 100) / 100) +
+      return '<tr data-au-u="' + esc(u.patente) + '"><td>' + patHtml(u.patente) + '</td><td>' + esc(u.tipo || '—') + '</td>' + (cs ? '<td>' + esc(u.site || '—') + '</td>' : '') + '<td>' + esc(u.planta) + '</td><td class="der num">' + u.viajes + '</td><td class="der num">' + entero(u.km) + '</td><td class="der num">' + u.cargas + '</td><td class="der num">' + decimal(Math.round(u.litros * 100) / 100) +
         '</td><td class="der num au-valor">' + (u.gnc ? '<span class="tenue">no se promedia</span>' : u.consumo === null ? '—' : uno(u.consumo)) + '</td><td class="num">' + (rangoTxt(tipoDatos(u.tipo)) || '—') + '</td><td>' + pillConsumo(u.estado) + (u.fuera ? ' <span class="tenue">' + u.fuera + ' sin usar</span>' : '') + '</td></tr>';
     }).join('') + '</tbody></table>' : '<div class="vacio-grande">No hay vehículos con esos filtros en el período.</div>') + '</div></section>' +
     '<p class="nota">"Pocos datos": menos de ' + MIN_CARGAS + ' cargas o de ' + MIN_KM + ' km en el período; el número se muestra pero no alcanza para sacar conclusiones. "Usa GNC": cargó GNC en el período, así que no se promedia. "Sin usar": viajes con litros o km faltantes o imposibles; están en Datos a revisar.</p>';
@@ -5422,7 +5435,7 @@ function htmlActividad() {
 function abrirConsumo(p) {
   var u = datosAuditoria().unidades.filter(function (x) { return x.patente === p; })[0]; if (!u) return;
   var t = tipoDatos(u.tipo);
-  var m = abrirModal('<header>' + patHtml(p, 'grande') + pillConsumo(u.estado) + '<h2 class="tenue" style="font-weight:500">' + esc([u.tipo || 'Sin tipo', u.planta].filter(Boolean).join(' · ')) + '</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
+  var m = abrirModal('<header>' + patHtml(p, 'grande') + pillConsumo(u.estado) + '<h2 class="tenue" style="font-weight:500">' + esc([u.tipo || 'Sin tipo', u.site && 'Site ' + u.site, u.planta].filter(Boolean).join(' · ')) + '</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
     '<div class="au-cuenta">' + (u.gnc ? 'Cargó GNC en el período: no se promedia.' : u.consumo === null ? 'No tiene cargas de combustible con km en el período.' :
       '<span>(' + decimal(Math.round(u.litros * 100) / 100) + ' litros ÷ ' + entero(u.km) + ' km) × 100 =</span> <b class="num">' + uno(u.consumo) + ' litros cada 100 km</b>' + (conRango(t) ? ' <span class="tenue">normal ' + rangoTxt(t) + (u.exceso > 0 ? ' · unos ' + entero(Math.round(u.exceso)) + ' litros de más en el período' : '') + '</span>' : '')) + '</div>' +
     '<div class="tabla-cont" style="max-height:50vh;overflow:auto"><table class="tabla justa"><thead><tr><th>Fecha</th><th>Chofer</th><th class="der">Km inicial</th><th class="der">Km final</th><th class="der">Km</th><th class="der">Litros</th><th>Producto</th><th>Entra en la cuenta</th></tr></thead><tbody>' + u.detalle.map(function (x) {
@@ -5451,50 +5464,10 @@ function reconocerTipo(celdas) {
   var hit = pistas.filter(function (p) { return tipoDatos(p[0]) && l.some(function (c) { return p[1].test(c); }); })[0];
   return hit ? hit[0] : '';
 }
-/** Lee lo pegado desde un Excel: en cada renglón busca una patente y un tipo, en cualquier columna. */
-function leerClasificacion(txt) {
-  var r = { items: {}, sinTipo: [], noFigura: [], renglones: 0 };
-  String(txt).split(/\r?\n/).forEach(function (l) {
-    if (!l.trim()) return;
-    var cel = l.split(/\t|;|,/).map(function (c) { return c.trim(); }), pat = '';
-    cel.forEach(function (c) { var p = leerPatente(c); if (!pat && (unidad(p) || patenteFormatoOk(p))) pat = p; });
-    if (!pat && cel.length === 1) { var m = /^\s*([A-Za-z]{2,3}[\s-]?\d{3}[\s-]?[A-Za-z]{0,2})\s+(.+)$/.exec(l); if (m) { pat = leerPatente(m[1]); cel = [m[2]]; } }
-    if (!pat) return;                                               // encabezado o renglón sin patente
-    r.renglones++;
-    if (!unidad(pat)) { r.noFigura.push(pat); return; }
-    var tipo = reconocerTipo(cel.filter(function (c) { return leerPatente(c) !== pat; }));
-    if (tipo) r.items[pat] = tipo; else r.sinTipo.push(pat);
-  });
-  return r;
-}
-function clasificarPegando() {
-  var m = abrirModal('<header><h2>Clasificar vehículos desde Excel</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo"><p style="margin-top:0">En el Excel de Flota seleccioná todo (Ctrl+A), copialo y pegalo acá. Sólo se clasifican los vehículos que ya están en el sistema. Tipos: ' + tiposLista().map(function (t) { return esc(t[0]); }).join(', ') + '.</p>' +
-    '<label class="campo"><span>Pegá acá</span><textarea id="clTxt" rows="9" class="mono" placeholder="AB123CD&#9;UTILITARIO&#10;AC456EF&#9;CHASIS" autofocus></textarea></label><div id="clRes" class="nota" role="status">Todavía no hay nada pegado.</div></div><footer><span class="espacio"></span><button class="btn" type="button" data-cerrar>Cancelar</button><button class="btn primario" type="button" id="clOk" disabled>Clasificar</button></footer>');
-  var leido = null, ok = $('#clOk', m), corta = function (l) { return l.slice(0, 12).map(esc).join(', ') + (l.length > 12 ? ' y ' + (l.length - 12) + ' más' : ''); };
-  $('#clTxt', m).oninput = function () {
-    leido = leerClasificacion(this.value); var ps = Object.keys(leido.items), por = {}; ps.forEach(function (p) { por[leido.items[p]] = (por[leido.items[p]] || 0) + 1; });
-    var cambian = ps.filter(function (p) { return (unidad(p).tipo || '') !== leido.items[p]; }).length, pisa = ps.filter(function (p) { var t = unidad(p).tipo; return t && t !== leido.items[p]; }).length;
-    $('#clRes', m).innerHTML = !leido.renglones ? 'No se encontró ninguna patente en lo pegado.' : '<b>' + ps.length + ' reconocidos</b> (' + Object.keys(por).map(function (k) { return esc(k) + ' ' + por[k]; }).join(', ') + ')' + (cambian < ps.length ? '; ' + (ps.length - cambian) + ' ya estaban así' : '') + '.' + (pisa ? '<br>' + pisa + ' cambian el tipo que tenían.' : '') +
-      (leido.sinTipo.length ? '<br><b>' + leido.sinTipo.length + ' sin un tipo reconocible</b> (no se tocan): ' + corta(leido.sinTipo) : '') + (leido.noFigura.length ? '<br>' + leido.noFigura.length + ' del Excel no están en el sistema (no se agregan)' + (leido.noFigura.length <= 12 ? ': ' + corta(leido.noFigura) : '') + '.' : '');
-    ok.disabled = !cambian; ok.textContent = cambian ? 'Clasificar ' + cambian : 'Clasificar';
-  };
-  ok.onclick = function () {
-    ok.disabled = true; var l = Object.keys(leido.items).map(function (p) { return { patente: p, tipo: leido.items[p] }; });
-    guardarTiposDe(l).then(function (r) { cerrarModal(); avisar(r.cambiadas + (r.cambiadas === 1 ? ' vehículo clasificado.' : ' vehículos clasificados.')); }, function (err) { ok.disabled = false; $('#clRes', m).textContent = 'No se guardó: ' + err.message; });
-  };
-}
-function guardarTiposDe(items) {
-  return escribir('clasificarUnidades', { items: items }).then(function (r) {
-    items.forEach(function (x) { var u = unidad(x.patente); if (u) u.tipo = x.tipo; });
-    if (E.vista === 'auditoria') pintarAuditoria(); if (E.vista === 'vehiculos') pintarListaPatentes();
-    return r;
-  });
-}
-
 /* ---------- exportar ---------- */
 function exportarAuditoria(ext) {
   if (AU.cargando || AU.error) return avisar('Esperá a que termine de calcular.');
-  var r2 = function (n) { return Math.round(n * 100) / 100; }, filtros = [AU.planta || 'Todas las plantas', AU.tipo === '-' ? 'Sin tipo' : AU.tipo].filter(Boolean).join(' · ');
+  var r2 = function (n) { return Math.round(n * 100) / 100; }, filtros = [AU.planta || 'Todas las plantas', AU.tipo === '-' ? 'Sin tipo' : AU.tipo, AU.site === '-' ? 'Sin site' : AU.site && 'Site ' + AU.site].filter(Boolean).join(' · ');
   if (AU.pestana === 'actividad') {
     var a = actividadUsuarios(); if (!a.length) return avisar('No hay actividad para exportar.');
     var ta = ['Usuario', 'Rol', 'Salidas', 'Llegadas', 'Combustible', 'Correcciones', 'Anulaciones', 'Otras', 'Ingresos fallidos', 'Última acción'];
@@ -5507,8 +5480,8 @@ function exportarAuditoria(ext) {
     if (!l.length) return avisar('No hay vehículos para exportar.');
     var viajes = []; l.forEach(function (u) { u.detalle.forEach(function (x) { viajes.push([u.patente, u.tipo, XL.fecha(x.r.fecha), x.r.chofer, x.r.kmIni, x.r.kmFin, x.km, x.litros || '', x.r.producto, u.gnc ? 'No: usa GNC' : x.motivo ? 'No: ' + x.motivo : 'Sí']); }); });
     return bajar(nombreArchivo('Auditoria de consumo', AU.desde, AU.hasta, ext), armarLibro([
-      { nombre: 'Consumo', titulos: ['Patente', 'Tipo', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal desde', 'Normal hasta', 'Estado', 'Viajes sin usar', 'Importe'], anchos: [12, 14, 16, 9, 11, 9, 12, 18, 13, 13, 16, 14, 16],
-        filas: l.map(function (u) { var t = tipoDatos(u.tipo); return [u.patente, u.tipo, u.planta, u.viajes, u.km, u.cargas, r2(u.litros), u.consumo === null ? '' : r2(u.consumo), conRango(t) ? Number(t[1]) : '', conRango(t) ? Number(t[2]) : '', ESTADOS_CO[u.estado][0], u.fuera || '', XL.num(r2(u.importe), 5)]; }) },
+      { nombre: 'Consumo', titulos: ['Patente', 'Tipo', 'Site', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal desde', 'Normal hasta', 'Estado', 'Viajes sin usar', 'Importe'], anchos: [12, 14, 16, 16, 9, 11, 9, 12, 18, 13, 13, 16, 14, 16],
+        filas: l.map(function (u) { var t = tipoDatos(u.tipo); return [u.patente, u.tipo, u.site, u.planta, u.viajes, u.km, u.cargas, r2(u.litros), u.consumo === null ? '' : r2(u.consumo), conRango(t) ? Number(t[1]) : '', conRango(t) ? Number(t[2]) : '', ESTADOS_CO[u.estado][0], u.fuera || '', XL.num(r2(u.importe), 5)]; }) },
       { nombre: 'Viajes', titulos: ['Patente', 'Tipo', 'Fecha', 'Chofer', 'Km inicial', 'Km final', 'Km', 'Litros', 'Producto', 'Entra en la cuenta'], anchos: [12, 14, 12, 30, 11, 11, 9, 10, 12, 44], filas: viajes },
       { nombre: 'A revisar', titulos: ['Fecha', 'Patente', 'Planta', 'Qué pasa', 'Km inicial', 'Km final', 'Litros', 'Importe', 'Chofer'], anchos: [12, 12, 16, 50, 11, 11, 10, 16, 30],
         filas: d.revisar.map(function (x) { var r = x.r; return [XL.fecha(r.fecha), r.patente, r.planta, x.motivo, r.kmIni, r.kmFin, r.litros, XL.num(r.importe, 5), r.chofer]; }) }]), TIPO_XLSX, 'Excel generado con ' + l.length + ' vehículos.');
@@ -5518,9 +5491,10 @@ function exportarAuditoria(ext) {
     return pdfAuditoria('Datos a revisar', filtros, [56, 60, 84, 260, 66, 66, 60, 134], ['Fecha', 'Patente', 'Planta', 'Qué pasa', 'Km inicial', 'Km final', 'Litros', 'Chofer'], d.revisar.map(function (x) { var r = x.r; return [fechaLarga(r.fecha), r.patente, r.planta, x.motivo, entero(r.kmIni), entero(r.kmFin), decimal(r.litros), r.chofer]; }), [4, 5, 6]);
   }
   if (!l.length) return avisar('No hay vehículos para exportar.');
-  pdfAuditoria('Consumo por vehículo', filtros, [70, 84, 100, 56, 70, 56, 76, 100, 74, 100], ['Patente', 'Tipo', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal', 'Estado'], l.map(function (u) {
-    return [u.patente, u.tipo || 'Sin tipo', u.planta, String(u.viajes), entero(u.km), String(u.cargas), decimal(r2(u.litros)), u.consumo === null ? '—' : uno(u.consumo), rangoTxt(tipoDatos(u.tipo)) || '—', ESTADOS_CO[u.estado][0]];
-  }), [3, 4, 5, 6, 7]);
+  var cs = sitesUsados().length > 0, mas = function (a, x) { return cs ? a.slice(0, 2).concat([x], a.slice(2)) : a; };   // la columna Site sale sólo si se usa
+  pdfAuditoria('Consumo por vehículo', filtros, cs ? [62, 72, 90, 88, 44, 58, 46, 62, 94, 70, 100] : [70, 84, 100, 56, 70, 56, 76, 100, 74, 100], mas(['Patente', 'Tipo', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal', 'Estado'], 'Site'), l.map(function (u) {
+    return mas([u.patente, u.tipo || 'Sin tipo', u.planta, String(u.viajes), entero(u.km), String(u.cargas), decimal(r2(u.litros)), u.consumo === null ? '—' : uno(u.consumo), rangoTxt(tipoDatos(u.tipo)) || '—', ESTADOS_CO[u.estado][0]], u.site || '—');
+  }), cs ? [4, 5, 6, 7, 8] : [3, 4, 5, 6, 7]);
 }
 function pdfAuditoria(titulo, filtros, anchos, titulos, filas, derecha) {
   var pdf = new Pdf(842, 595), m = 28, periodo = fechaLarga(AU.desde) + ' al ' + fechaLarga(AU.hasta);
@@ -5528,6 +5502,189 @@ function pdfAuditoria(titulo, filtros, anchos, titulos, filas, derecha) {
   var y = 66; if (titulo.indexOf('Consumo') === 0) { pdf.texto(m, y + 6, 'Consumo = (litros / km) x 100, con todos los litros y km del período. GNC no se promedia.', { tam: 8.5, color: PDF_C.gris }); y += 16; }
   pdfTabla(pdf, titulos.map(function (t, i) { return { t: t, w: anchos[i], al: derecha.indexOf(i) > -1 ? 'der' : undefined }; }), filas.map(function (f) { return f.map(String); }), { x: m, y: y, alto: 14, tam: 8, arriba: 30, fondo: 40 });
   bajar(nombreArchivo('Auditoria - ' + titulo, AU.desde, AU.hasta, 'pdf'), pdf.generar('Auditoría ' + periodo, pdfPie(pdf, m)), 'application/pdf', 'PDF generado.');
+}
+
+/* ============================================================ IMPORTAR TIPO Y SITE DE LOS VEHÍCULOS (sólo administrador)
+ * Desde Vehículos o Auditoría: se elige un archivo de Excel (.xlsx o .csv) o se pega lo copiado, se ve qué va a cambiar y recién ahí se guarda.
+ *   - Sólo completa vehículos que ya están en el sistema: no agrega ni borra ninguno.
+ *   - Una celda vacía no borra lo que ya estaba cargado.
+ *   - El site es informativo y aparte de la planta: seguridad no lo ve ni le cambia nada. */
+function sitesUsados() {
+  var s = {}; Object.keys(E.unidades).forEach(function (p) { if (E.unidades[p].site) s[E.unidades[p].site] = 1; });
+  return Object.keys(s).sort();
+}
+function selectorSites(v) {
+  return '<option value="">Todos los sites</option>' + sitesUsados().map(function (s) { return '<option value="' + esc(s) + '"' + (v === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '<option value="-"' + (v === '-' ? ' selected' : '') + '>Sin site</option>';
+}
+function limpiarSite(v) {
+  var s = String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().toUpperCase().substr(0, 60);
+  return /^([-—.]+|0|#?N\/?[AD]|SIN SITE|#REF!|#¿?NOMBRE\??)$/.test(s) ? '' : s;             // lo que deja un BUSCARV que no encontró
+}
+
+/* ---------- leer el archivo ---------- */
+/** Primeras hojas de un .xlsx como listas de filas (sin librerías: un .xlsx es un ZIP con XML adentro). */
+function leerXlsx(buf) {
+  var b = new Uint8Array(buf), v = new DataView(buf), fin = -1, i, arch = {}, dec = new TextDecoder();
+  for (i = b.length - 22; i >= 0 && i > b.length - 66000; i--) if (v.getUint32(i, true) === 0x06054b50) { fin = i; break; }
+  if (fin < 0) return Promise.reject(new Error('El archivo no es un Excel .xlsx. Abrilo en Excel y guardalo como "Libro de Excel (.xlsx)".'));
+  var n = v.getUint16(fin + 10, true), p = v.getUint32(fin + 16, true);
+  for (i = 0; i < n && v.getUint32(p, true) === 0x02014b50; i++) {
+    var ln = v.getUint16(p + 28, true);
+    arch[dec.decode(b.subarray(p + 46, p + 46 + ln))] = { modo: v.getUint16(p + 10, true), largo: v.getUint32(p + 20, true), ini: v.getUint32(p + 42, true) };
+    p += 46 + ln + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  var xml = function (nombre) {
+    var a = arch[nombre]; if (!a) return Promise.resolve(null);
+    var d = a.ini + 30 + v.getUint16(a.ini + 26, true) + v.getUint16(a.ini + 28, true), c = b.subarray(d, d + a.largo);
+    var t = a.modo === 0 ? Promise.resolve(dec.decode(c)) : new Response(new Blob([c]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    return t.then(function (s) { return new DOMParser().parseFromString(s, 'application/xml'); });
+  };
+  var tags = function (nodo, t) { return Array.prototype.slice.call(nodo.getElementsByTagNameNS('*', t)); };
+  var texto = function (nodo) { return tags(nodo, 't').filter(function (t) { return t.parentNode.localName !== 'rPh'; }).map(function (t) { return t.textContent; }).join(''); };
+  var hojas = Object.keys(arch).filter(function (k) { return /^xl\/worksheets\/[^\/]+\.xml$/.test(k); }).sort(function (x, y) { return (+(/(\d+)\.xml$/.exec(x) || [0, 0])[1]) - (+(/(\d+)\.xml$/.exec(y) || [0, 0])[1]); });
+  if (!hojas.length) return Promise.reject(new Error('El archivo no tiene hojas de Excel para leer.'));
+  return xml('xl/sharedStrings.xml').then(function (ss) {
+    var com = ss ? tags(ss, 'si').map(texto) : [];
+    return Promise.all(hojas.map(xml)).then(function (l) {
+      return l.map(function (h) {
+        return tags(h, 'row').map(function (r) {
+          var fila = [];
+          tags(r, 'c').forEach(function (c) {
+            var letras = /^[A-Z]+/.exec(c.getAttribute('r') || ''), col = fila.length, t = c.getAttribute('t'), x = tags(c, 'v')[0];
+            if (letras) { col = 0; letras[0].split('').forEach(function (q) { col = col * 26 + q.charCodeAt(0) - 64; }); col--; }
+            fila[col] = t === 'inlineStr' ? texto(c) : !x ? '' : t === 's' ? com[+x.textContent] || '' : x.textContent;
+          });
+          for (var k = 0; k < fila.length; k++) if (fila[k] === undefined) fila[k] = '';
+          return fila;
+        });
+      });
+    });
+  });
+}
+/** Texto pegado o .csv: separa por tabulación, punto y coma o coma, respetando las comillas. */
+function filasDeTexto(txt) {
+  txt = String(txt).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  var sep = txt.indexOf('\t') > -1 ? '\t' : txt.indexOf(';') > -1 ? ';' : ',', filas = [], fila = [], cel = '', com = false;
+  for (var i = 0; i < txt.length; i++) {
+    var c = txt.charAt(i);
+    if (com) { if (c === '"') { if (txt.charAt(i + 1) === '"') { cel += '"'; i++; } else com = false; } else cel += c; }
+    else if (c === '"' && cel === '') com = true;
+    else if (c === sep) { fila.push(cel); cel = ''; }
+    else if (c === '\n') { fila.push(cel); filas.push(fila); fila = []; cel = ''; }
+    else cel += c;
+  }
+  if (cel || fila.length) { fila.push(cel); filas.push(fila); }
+  return filas;
+}
+function leerArchivoVehiculos(f) {
+  if (/\.xls$/i.test(f.name)) return Promise.reject(new Error('Ese es el formato viejo de Excel (.xls). Abrilo y guardalo como "Libro de Excel (.xlsx)".'));
+  return f.arrayBuffer().then(function (buf) {
+    if (!/\.(csv|txt)$/i.test(f.name)) return leerXlsx(buf);
+    var t = new TextDecoder().decode(buf); if (t.indexOf('\ufffd') > -1) t = new TextDecoder('windows-1252').decode(buf);
+    return [filasDeTexto(t)];
+  });
+}
+
+/* ---------- entender la planilla ---------- */
+function titulosPlanilla(filas) {
+  for (var i = 0; i < filas.length && i < 20; i++) {
+    var t = filas[i].map(function (c) { return sinAcentos(c).trim(); }), busca = function (re) { for (var k = 0; k < t.length; k++) if (re.test(t[k])) return k; return -1; }, pat = busca(/^(patentes?|dominio)\b/);
+    if (pat > -1) return { fila: i, pat: pat, tipo: busca(/^tipo( de)?( vehiculo| unidad)?s?$/), site: busca(/^(sites?|sitio|sede)\b/) };
+  }
+  return null;
+}
+/** De las filas saca { items: {patente: {tipo?, site?}}, … }. Con títulos usa sus columnas; sin títulos busca la patente y el tipo en cada renglón. */
+function leerPlanillaVehiculos(filas) {
+  var r = { items: {}, sinTipo: [], noFigura: [], vacios: 0, renglones: 0, conTitulos: false, conSite: false, hiace: 0 }, h = titulosPlanilla(filas);
+  var hayTractor = filas.some(function (f) { return f.some(function (c) { return /^tractor(es)?$/.test(sinAcentos(c).trim()); }); });
+  r.conTitulos = !!h; r.conSite = !!h && h.site > -1;
+  filas.forEach(function (f, i) {
+    if (h && i <= h.fila) return;
+    var cel = f.map(function (c) { return String(c === null || c === undefined ? '' : c).trim(); }), pat = '';
+    if (h) { pat = leerPatente(cel[h.pat]); if (!unidad(pat) && pat.length < 5) pat = ''; }
+    else {
+      cel.forEach(function (c) { var p = leerPatente(c); if (!pat && (unidad(p) || patenteFormatoOk(p))) pat = p; });
+      if (!pat && cel.length === 1) { var m = /^([A-Za-z]{2,3}[\s-]?\d{3}[\s-]?[A-Za-z]{0,2})\s+(.+)$/.exec(cel[0]); if (m) { pat = leerPatente(m[1]); cel = [m[2]]; } }
+    }
+    if (!pat) return;
+    r.renglones++;
+    if (!unidad(pat)) { r.noFigura.push(pat); return; }
+    var otras = cel.filter(function (c, k) { return h ? k !== h.pat && k !== h.site : leerPatente(c) !== pat; }), crudo = h && h.tipo > -1 ? [cel[h.tipo] || ''] : otras;
+    // si la planilla distingue "Tractor" de "Semi", el semi es el acoplado: no tiene motor ni consumo
+    var tipo = hayTractor && crudo.some(function (c) { return /^semis?$/.test(sinAcentos(c)); }) ? '' : reconocerTipo(crudo);
+    if (tipo !== 'HIACE' && reconocerTipo(otras) === 'HIACE') tipo = 'HIACE';                    // en Flota las Hiace figuran como Camioneta: se ven por el modelo
+    if (tipo === 'CAMIONETA' && unidad(pat).tipo === 'HIACE') { tipo = ''; r.hiace++; crudo = []; }   // ya sabíamos que es Hiace: "Camioneta" es menos preciso
+    var site = r.conSite ? limpiarSite(cel[h.site]) : '', it = {};
+    if (tipo) it.tipo = tipo; else if (crudo.join('') && (!h || h.tipo > -1)) r.sinTipo.push(pat);
+    if (site && E.conSite) it.site = site;
+    if (it.tipo || it.site) r.items[pat] = it; else if (!crudo.join('') && !site) r.vacios++;
+  });
+  return r;
+}
+function cambiosDePlanilla(r) {
+  return Object.keys(r.items).filter(function (p) { var u = unidad(p), it = r.items[p]; return (it.tipo && it.tipo !== (u.tipo || '')) || (it.site && it.site !== (u.site || '')); }).sort();
+}
+
+/* ---------- pantalla ---------- */
+function importarVehiculos() {
+  if (!tiposLista().length) return avisar('Falta aplicar el cambio en la base de datos: pegá en Supabase el archivo "Vehiculos por tipo y site".', 'error');
+  var m = abrirModal('<header><h2>Importar tipo y site de los vehículos</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
+    '<p style="margin-top:0">La planilla tiene que tener una columna <b>Patente</b> y, según lo que quieras cargar, <b>Tipo</b>, <b>Site</b> o las dos. Las celdas vacías no borran nada.</p>' +
+    '<div class="im-archivo"><label class="btn primario" for="imArch">Elegir archivo de Excel</label><input type="file" id="imArch" accept=".xlsx,.csv,.txt,.xls" class="im-oculto"><span class="tenue" id="imNombre">o pegá abajo lo copiado desde Excel</span></div>' +
+    '<label class="campo"><span>Pegar desde Excel</span><textarea id="clTxt" rows="5" class="mono" placeholder="Patente&#9;Tipo&#9;Site&#10;AB123CD&#9;Utilitario&#9;Site 1"></textarea></label>' +
+    '<div id="clRes" class="nota" role="status">Todavía no hay nada cargado.</div><div id="imPrev" class="tabla-cont im-prev"></div></div>' +
+    '<footer><span class="nota">Tipos: ' + tiposLista().map(function (t) { return esc(t[0]); }).join(', ') + '</span><span class="espacio"></span><button class="btn" type="button" data-cerrar>Cancelar</button><button class="btn primario" type="button" id="clOk" disabled>Importar</button></footer>', 'ancha');
+  var leido = null, cambian = [], ok = $('#clOk', m), res = $('#clRes', m), prev = $('#imPrev', m), corta = function (l) { return l.slice(0, 12).map(esc).join(', ') + (l.length > 12 ? ' y ' + (l.length - 12) + ' más' : ''); };
+  var error = function (t) { leido = null; cambian = []; ok.disabled = true; ok.textContent = 'Importar'; prev.innerHTML = ''; res.innerHTML = '<span class="error-txt">' + esc(t) + '</span>'; };
+  var mostrar = function (hojas) {
+    // de un libro con varias hojas se usa la primera que traiga patentes reconocibles
+    leido = null; hojas.some(function (f) { var x = leerPlanillaVehiculos(f); if (!leido || x.renglones > leido.renglones) leido = x; return Object.keys(x.items).length > 0 && x.conTitulos; });
+    if (!leido || !leido.renglones) return error('No se encontró ninguna patente. Revisá que haya una columna con el título "Patente".');
+    var ps = Object.keys(leido.items), por = {}, cSite = ps.filter(function (p) { return leido.items[p].site; }).length, L = [];
+    ps.forEach(function (p) { var t = leido.items[p].tipo; if (t) por[t] = (por[t] || 0) + 1; }); cambian = cambiosDePlanilla(leido);
+    var pisa = cambian.filter(function (p) { var u = unidad(p), it = leido.items[p]; return (it.tipo && u.tipo && u.tipo !== it.tipo) || (it.site && u.site && u.site !== it.site); }).length;
+    L.push('<b>' + ps.length + ' reconocidos</b>' + (Object.keys(por).length ? ' (' + Object.keys(por).map(function (k) { return esc(k) + ' ' + por[k]; }).join(', ') + ')' : '') + (cSite ? ', ' + cSite + ' con site' : '') + (ps.length > cambian.length ? '; ' + (ps.length - cambian.length) + ' ya estaban así' : '') + '.');
+    if (pisa) L.push('<b>' + pisa + (pisa === 1 ? ' reemplaza' : ' reemplazan') + '</b> un dato que ya estaba cargado.');
+    if (leido.hiace) L.push(leido.hiace + ' figuran como Camioneta pero ya están como HIACE: se dejan así.');
+    if (leido.sinTipo.length) L.push('<b>' + leido.sinTipo.length + ' sin un tipo reconocible</b> (el tipo no se toca): ' + corta(leido.sinTipo) + '.');
+    if (leido.vacios) L.push(leido.vacios + ' sin datos para cargar.');
+    if (leido.noFigura.length) L.push(leido.noFigura.length + ' del Excel no están en el sistema (no se agregan)' + (leido.noFigura.length <= 12 ? ': ' + corta(leido.noFigura) : '') + '.');
+    if (leido.conSite && !E.conSite) L.push('<b>El site todavía no se puede guardar:</b> falta aplicar el cambio en la base de datos.');
+    else if (!leido.conSite) L.push('No trae site. Para cargarlo, agregale a la planilla una columna con el título "Site".');
+    res.innerHTML = L.join('<br>');
+    var va = function (antes, nuevo) { return nuevo && nuevo !== antes ? (antes ? '<s class="tenue">' + esc(antes) + '</s> ' : '') + '<b>' + esc(nuevo) + '</b>' : esc(antes || '—'); };
+    prev.innerHTML = cambian.length ? '<table class="tabla justa"><thead><tr><th>Patente</th><th>Tipo</th><th>Site</th></tr></thead><tbody>' + cambian.slice(0, 200).map(function (p) { var u = unidad(p), it = leido.items[p]; return '<tr><td>' + patHtml(p) + '</td><td>' + va(u.tipo, it.tipo) + '</td><td>' + va(u.site, it.site) + '</td></tr>'; }).join('') + '</tbody></table>' + (cambian.length > 200 ? '<div class="nota">y ' + (cambian.length - 200) + ' más.</div>' : '') : '';
+    ok.disabled = !cambian.length; ok.textContent = cambian.length ? 'Importar ' + cambian.length : 'Importar';
+  };
+  $('#clTxt', m).oninput = function () { $('#imNombre', m).textContent = ''; if (this.value.trim()) mostrar([filasDeTexto(this.value)]); else error('Todavía no hay nada cargado.'); };
+  $('#imArch', m).onchange = function () {
+    var f = this.files[0]; if (!f) return; this.value = ''; $('#clTxt', m).value = ''; $('#imNombre', m).textContent = f.name; res.textContent = 'Leyendo el archivo…'; prev.innerHTML = ''; ok.disabled = true;
+    leerArchivoVehiculos(f).then(mostrar).catch(function (err) { error(err && /^(El archivo|Ese es)/.test(err.message) ? err.message : 'No se pudo leer el archivo. Copiá las columnas en Excel y pegalas abajo.'); });
+  };
+  ok.onclick = function () {
+    ok.disabled = true; var l = cambian.map(function (p) { var x = { patente: p }, it = leido.items[p]; if (it.tipo) x.tipo = it.tipo; if (it.site) x.site = it.site; return x; });
+    guardarTiposDe(l).then(function (r) { cerrarModal(); avisar(r.cambiadas + (r.cambiadas === 1 ? ' vehículo actualizado.' : ' vehículos actualizados.')); }, function (err) { ok.disabled = false; res.innerHTML = '<span class="error-txt">No se guardó: ' + esc(err.message) + '</span>'; });
+  };
+}
+/** Guarda tipo y/o site. items: [{patente, tipo?, site?}]; lo que no viene no se toca. */
+function guardarTiposDe(items) {
+  return escribir('clasificarUnidades', { items: items }).then(function (r) {
+    items.forEach(function (x) { var u = unidad(x.patente); if (!u) return; if ('tipo' in x) u.tipo = x.tipo; if ('site' in x) u.site = x.site; });
+    if (E.vista === 'auditoria') { if (sitesUsados().length && !$('#auSite')) irA('auditoria'); else { if ($('#auSite')) $('#auSite').innerHTML = selectorSites(AU.site); pintarAuditoria(); } }
+    if (E.vista === 'vehiculos') pintarListaPatentes();
+    return r;
+  });
+}
+function guardarSiteEscrito(inp) {
+  var p = inp.getAttribute('data-site-de'), u = unidad(p), antes = u.site || '', nuevo = limpiarSite(inp.value);
+  inp.value = nuevo; if (nuevo === antes) return;
+  inp.disabled = true;
+  guardarTiposDe([{ patente: p, site: nuevo }]).then(function () { inp.disabled = false; avisar(p + ': ' + (nuevo ? 'site ' + nuevo : 'sin site') + '.'); }, function (err) { inp.disabled = false; inp.value = antes; avisar('No se pudo cambiar el site: ' + err.message, 'error'); });
+}
+/** Planilla con los vehículos que se están viendo, lista para completar Tipo y Site y volver a importarla. */
+function bajarPlanillaVehiculos() {
+  var l = (PT.vistos || []).slice().sort(function (a, b) { return a.patente < b.patente ? -1 : 1; }); if (!l.length) return avisar('No hay vehículos para descargar.');
+  bajar('Vehiculos - tipo y site - ' + hoy() + '.xlsx', armarLibro([{ nombre: 'Vehiculos', titulos: ['Patente', 'Tipo', 'Site', 'Planta', 'Servicio'], anchos: [13, 16, 24, 18, 18], filas: l.map(function (u) { return [u.patente, u.tipo, u.site, u.planta, u.servicio]; }) }]), TIPO_XLSX, 'Planilla descargada con ' + l.length + ' vehículos.');
 }
 
 /* ============================================================ navegación, ingreso y arranque */

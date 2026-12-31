@@ -1,5 +1,5 @@
-// versión 35a686e270
-const CACHE = 'ul-35a686e270';
+// versión d79636e252
+const CACHE = 'ul-d79636e252';
 const CARCASA = ['./', 'index.html', 'manifest.webmanifest', 'icono-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CARCASA)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim())); });
