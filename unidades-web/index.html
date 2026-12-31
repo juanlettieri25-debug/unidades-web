@@ -268,6 +268,7 @@ table.tabla { border-collapse: collapse; width: 100%; font-size: 13px; }
 .modal > footer { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--linea); align-items: center; flex-wrap: wrap; }
 .modal > footer .espacio { flex: 1; }
 .x { background: none; border: 0; font-size: 20px; cursor: pointer; color: var(--tinta-3); line-height: 1; padding: 2px 6px; }
+.hecho.espera { background: var(--ambar-suave); color: var(--ambar); border-color: var(--ambar); }
 #toasts { position: fixed; right: 16px; bottom: 16px; z-index: 70; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .toast { background: var(--tinta); color: var(--panel); border-radius: 8px; padding: 9px 14px; box-shadow: var(--sombra); max-width: 420px; display: flex; gap: 10px; align-items: center; }
 .toast.error { background: var(--rojo); color: #fff; }
@@ -592,6 +593,18 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 .an-opcion[data-op="RESUELTA"][aria-checked="true"] { border-color: var(--verde); background: var(--verde-suave); box-shadow: 0 0 0 1px var(--verde) inset; }
 .an-liberar { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13.5px; }
 .an-liberar input { width: 17px; height: 17px; flex: none; appearance: auto; accent-color: var(--acento); }
+
+/* auditoría y tipos de vehículo (administrador) */
+.au-kpis { margin: 14px 0; }
+.au-tira { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; }
+.au-valor { font-weight: 700; } .au-valor .tenue { font-weight: 400; }
+.au-cuenta { background: var(--panel-2); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; font-size: 15px; }
+.au-cuenta b { font-size: 18px; }
+.au-fuera td { color: var(--tinta-3); }
+.au-rt { display: flex; align-items: flex-end; padding-bottom: 9px; }
+.pt-filtros { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pt-filtros select { width: 180px; }
+.pt-tipo { min-width: 130px; padding: 4px 6px; }
 </style>
 </head>
 <body>
@@ -665,6 +678,7 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 <div id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
 <script>
+window.UL_VERSION = '35a686e270';
 (function () {
 'use strict';
 /* Logo del sistema (preparado a partir de la imagen que pasó el usuario). png: para la pantalla; pdf: para el encabezado de los PDF. */
@@ -906,6 +920,8 @@ var UL_NUBE = (function () {
   var url = String(cfg.url || '').replace(/\/$/, ''), anon = String(cfg.anonKey || '');
   var ses = null, correos = {}, renovando = null, ws = null, latido = null, cerrado = true, intentos = 0, alCambiar = null;
   var PREFIJO = 'UL-';
+  var ESPERA = 12000, ESPERA_LARGA = 30000;   // milisegundos; la larga es para lo que trae muchos datos
+  var PESADAS = { inicio: 1, registros: 1, anomalias: 1, historial: 1, tickets: 1, exportarBase: 1, crearCopia: 1, verTabla: 1, revisarBase: 1, guardarUsuario: 1 };
 
   /** La clave "service_role" da acceso total a la base: si alguien la pega por error en config.js, el sistema se niega a arrancar. */
   function claveDeServicio() {
@@ -922,12 +938,20 @@ var UL_NUBE = (function () {
     op = op || {};
     var h = { 'Content-Type': 'application/json', apikey: anon };
     if (op.token !== undefined) h.Authorization = 'Bearer ' + (op.token || anon);
-    return fetch(url + ruta, { method: op.metodo || 'POST', headers: h, body: op.cuerpo === undefined ? undefined : JSON.stringify(op.cuerpo) }).then(function (r) {
+    // Todo pedido tiene un tiempo máximo. Sin esto, una conexión que se corta "en silencio" (wifi, PC que vuelve de suspensión) deja el
+    // pedido esperando para siempre y con él la sincronización y la fila de guardados. La base corta sola a los 8 s: 12 s alcanzan.
+    var ctl = typeof AbortController === 'undefined' ? null : new AbortController(), vencio = false;
+    var reloj = setTimeout(function () { vencio = true; if (ctl) ctl.abort(); }, op.espera || ESPERA);
+    return fetch(url + ruta, { method: op.metodo || 'POST', headers: h, body: op.cuerpo === undefined ? undefined : JSON.stringify(op.cuerpo), signal: ctl ? ctl.signal : undefined }).then(function (r) {
       return r.text().then(function (t) {
+        clearTimeout(reloj);
         var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { j = { mensaje: t }; }
         return { estado: r.status, ok: r.ok, json: j };
       });
-    }, function () { throw error('No se pudo conectar con el servidor. Revisá internet y probá de nuevo.', 'RED'); });
+    }).catch(function () {
+      clearTimeout(reloj);
+      throw error(vencio ? 'El servidor tardó demasiado en responder. Puede ser la conexión de esta PC: probá de nuevo.' : 'No se pudo conectar con el servidor. Revisá internet y probá de nuevo.', 'RED');
+    });
   }
 
   /* ---------- sesión ---------- */
@@ -965,9 +989,9 @@ var UL_NUBE = (function () {
     return ses.exp - Date.now() > 60000 ? Promise.resolve(ses.access) : renovar().then(function () { return ses.access; });
   }
   /** Pedido con sesión; si el servidor dice que el token venció, renueva una vez y repite. */
-  function conSesion(ruta, cuerpo, metodo) {
+  function conSesion(ruta, cuerpo, metodo, espera) {
     var intento = function (reintentar) {
-      return token().then(function (t) { return pedir(ruta, { token: t, cuerpo: cuerpo, metodo: metodo }); }).then(function (r) {
+      return token().then(function (t) { return pedir(ruta, { token: t, cuerpo: cuerpo, metodo: metodo, espera: espera }); }).then(function (r) {
         if (r.estado === 401 && reintentar) { if (ses) ses.exp = 0; return intento(false); }
         if (r.estado === 401) throw error('La sesión venció. Ingresá de nuevo.', 'SESION');
         return r;
@@ -985,7 +1009,7 @@ var UL_NUBE = (function () {
     throw error(j.error || 'Error', j.codigo || '');
   }
   function api(accion, datos) {
-    return conSesion('/rest/v1/rpc/api', { accion: accion, datos: datos || {} }).then(desenvolver);
+    return conSesion('/rest/v1/rpc/api', { accion: accion, datos: datos || {} }, undefined, PESADAS[accion] ? ESPERA_LARGA : ESPERA).then(desenvolver);
   }
 
   /* ---------- acciones con tratamiento propio ---------- */
@@ -1021,7 +1045,7 @@ var UL_NUBE = (function () {
     }, function (e) { if (e.codigo === 'LOGIN') throw error('El PIN actual no es correcto.', 'LOGIN'); throw e; });
   }
   function guardarUsuario(d) {
-    return conSesion('/functions/v1/admin-usuarios', d).then(function (r) {
+    return conSesion('/functions/v1/admin-usuarios', d, undefined, ESPERA_LARGA).then(function (r) {
       if (r.estado === 404) throw error('Falta publicar la función admin-usuarios en Supabase (ver el README, paso 5).', '');
       return desenvolver(r);
     });
@@ -1044,19 +1068,30 @@ var UL_NUBE = (function () {
     if (cerrado || !configurado() || typeof WebSocket === 'undefined') return;
     cargar();
     if (!ses) return;
-    try { ws = new WebSocket(url.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(anon) + '&vsn=1.0.0'); } catch (e) { return; }
+    var este;
+    try { este = ws = new WebSocket(url.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(anon) + '&vsn=1.0.0'); } catch (e) { return; }
+    // el canal puede quedar "abierto" sin que llegue nada (corte silencioso): cada latido espera respuesta y, si no llega, se rehace
+    var sinRespuesta = 0, terminado = false;
+    var rehacer = function () {
+      if (terminado) return; terminado = true;
+      clearInterval(latido);
+      este.onopen = este.onmessage = este.onclose = este.onerror = null; try { este.close(); } catch (e) { /* ya cerrado */ }
+      if (ws === este) ws = null;
+      if (!cerrado) setTimeout(function () { if (!ws) abrir(); }, Math.min(30000, 2000 * (++intentos)));
+    };
     ws.onopen = function () {
-      intentos = 0;
       enviar('realtime:ul', 'phx_join', { config: { broadcast: { self: false }, presence: { key: '' },
         postgres_changes: [{ event: '*', schema: 'public', table: 'estado_sistema' }] }, access_token: ses.access });
-      latido = setInterval(function () { enviar('phoenix', 'heartbeat', {}); }, 25000);
+      clearInterval(latido);
+      latido = setInterval(function () { if (sinRespuesta >= 2) return rehacer(); sinRespuesta++; enviar('phoenix', 'heartbeat', {}); }, 20000);
     };
     ws.onmessage = function (m) {
       var x; try { x = JSON.parse(m.data); } catch (e) { return; }
+      sinRespuesta = 0; if (x && x.topic === 'phoenix') intentos = 0;
+      if (x && x.topic === 'realtime:ul' && (x.event === 'phx_error' || x.event === 'phx_close')) return rehacer();
       if (x && x.event === 'postgres_changes' && alCambiar) alCambiar();
     };
-    ws.onclose = function () { clearInterval(latido); ws = null; if (!cerrado) setTimeout(abrir, Math.min(30000, 2000 * (++intentos))); };
-    ws.onerror = function () { try { ws.close(); } catch (e) { /* ya cerrado */ } };
+    ws.onclose = rehacer; ws.onerror = rehacer;
   }
   /** Empieza a escuchar. Si Realtime no está disponible, la app sigue sincronizando sola cada 10 segundos. */
   function escuchar(fn) { alCambiar = fn; if (!cerrado) return; cerrado = false; abrir(); }
@@ -1151,6 +1186,7 @@ var E = {
   mes: null,            // registros del mes en curso, por id (para Alertas)
   previos: [],          // registros de los días anteriores al mes (hasta 30 días atrás): sólo para las sugerencias de la garita
   con: [],              // quiénes están usando el sistema ahora: [nombre, rol, planta]
+  espera: [],   // cargas que no se pudieron confirmar por un corte y se están reintentando solas
   vencidos: [], nVencidos: 0,   // salidas sin llegada de hace más de diasMaxCalle: se tratan como error de carga
   ultN: '',             // última actividad de otro usuario ya avisada
   escrituras: 0, pendientes: 0, sincOk: true, ultimaSinc: ''
@@ -1210,7 +1246,7 @@ function escribir(accion, datos) {
 }
 
 function aplicar(d) {
-  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7] }; };
+  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7], tipo: u[8] || '' }; };
   if (d.unidades) { E.unidades = {}; d.unidades.forEach(ponerUnidad); }
   // la base manda sólo las unidades que cambiaron desde la última sincronización (uHasta): se suman a las que ya están
   if (d.unidadesCambio) d.unidadesCambio.forEach(ponerUnidad);
@@ -1232,6 +1268,8 @@ function aplicar(d) {
   if (d.ver !== undefined) E.ver = d.ver;
   if (d.verCat !== undefined) E.verCat = d.verCat;
   if (E.mes && d.dia) d.dia.concat(d.abiertos || []).forEach(function (r) { E.mes[r.id] = r; });
+  // lo que todavía está esperando conexión sigue a la vista, marcado como pendiente
+  if (d.dia) E.espera.forEach(function (c) { if (!yaGuardado(c.pedido, c.r, d.dia.concat(d.abiertos || []))) incorporar(c.local); });
 }
 
 /** Pone un registro recién guardado en las listas locales sin esperar la próxima sincronización. */
@@ -1252,13 +1290,18 @@ function incorporar(r, idViejo) {
   }
 }
 
-var sincronizando = false;
+var sincronizando = null, sincOtra = false;   // sincronizando: la promesa del pedido en curso (null = ninguno)
+/** Realtime avisó un cambio: si justo hay un pedido en curso, al terminar se pide otra vez (antes ese aviso se perdía). */
+function sincronizarPorAviso() { if (sincronizando) sincOtra = true; else sincronizar(); }
 function sincronizar(forzar) {
-  if (!E.token || sincronizando || E.pendientes || (document.hidden && !forzar)) return Promise.resolve();
-  sincronizando = true;
+  if (!E.token) return Promise.resolve();
+  if (sincronizando) return forzar === true ? sincronizando.then(function () { return sincronizar(true); }) : sincronizando;
+  if (E.pendientes || (document.hidden && forzar !== true)) return Promise.resolve();
+  forzar = forzar === true;
   var marca = E.escrituras, cambioDia = E.fecha && E.fecha !== hoy();
-  return llamar('cambios', { ver: E.ver, verCat: E.verCat, uDesde: E.uHasta || '', fecha: hoy(), forzar: !!forzar || cambioDia }).then(function (d) {
-    sincronizando = false; E.sincOk = true; E.ultimaSinc = ahoraHM();
+  sincronizando = llamar('cambios', { ver: E.ver, verCat: E.verCat, uDesde: E.uHasta || '', fecha: hoy(), forzar: !!forzar || cambioDia }).then(function (d) {
+    sincronizando = null; E.sincOk = true; E.ultimaSinc = ahoraHM();
+    if (sincOtra) { sincOtra = false; setTimeout(sincronizar, 50); }
     if (d.con) { E.con = d.con; pintarConectados(); refrescarConectados(); }
     avisarOtros(d.ult);
     if (marca !== E.escrituras) { pintarSinc(); return; } // hubo una carga en el medio: se pide de nuevo en el próximo ciclo
@@ -1272,7 +1315,8 @@ function sincronizar(forzar) {
       if (cambioDia) traerMes();
     }
     pintarSinc();
-  }, function () { sincronizando = false; E.sincOk = false; pintarSinc(); });
+  }, function () { sincronizando = null; sincOtra = false; E.sincOk = false; pintarSinc(); });
+  return sincronizando;
 }
 
 /** Foto de lo que hay en pantalla (id → última modificación) para saber después qué cambió por obra de otros. */
@@ -1291,8 +1335,8 @@ function esNuevoDeOtro(id) { return !!(E.destacados && E.destacados[id] && Date.
 
 function pintarSinc() {
   var el = $('#sinc'); if (!el) return;
-  el.className = 'sinc' + (E.pendientes ? ' guardando' : (E.sincOk ? '' : ' error'));
-  el.lastElementChild.textContent = E.pendientes ? 'Guardando…' : (E.sincOk ? 'Al día ' + (E.ultimaSinc || '') : 'Sin conexión');
+  el.className = 'sinc' + (E.pendientes ? ' guardando' : (E.sincOk && !E.espera.length ? '' : ' error'));
+  el.lastElementChild.textContent = E.pendientes ? 'Guardando…' : E.espera.length ? E.espera.length + (E.espera.length === 1 ? ' carga esperando' : ' cargas esperando') : (E.sincOk ? 'Al día ' + (E.ultimaSinc || '') : 'Sin conexión');
   pintarRed();
 }
 
@@ -1306,7 +1350,8 @@ function avisar(texto, tipo, accion) {
     b.onclick = function () { t.remove(); accion.hacer(); };
     t.appendChild(b);
   }
-  $('#toasts').appendChild(t);
+  var pila = $('#toasts'); pila.appendChild(t);
+  while (pila.children.length > 3) pila.firstElementChild.remove();   // como mucho 3 a la vez: apilados tapaban los botones
   setTimeout(function () { t.remove(); }, tipo === 'error' ? 9000 : 4500);
 }
 
@@ -1931,6 +1976,7 @@ function formCombustible(p) {
 
 /* ---------- envío: la pantalla queda libre al instante y el guardado sigue por detrás ---------- */
 function enviarCarga(pedido, r, estado, texto, reintentar) {
+  if (E.espera.some(function (c) { return c.r.patente === r.patente; })) { var me = $('#gMsg'); if (me) me.textContent = r.patente + ' ya tiene una carga esperando conexión: se manda sola. Esperá a que se confirme.'; return false; }
   if (sinInternet()) { var m = $('#gMsg'); if (m) m.textContent = 'No hay internet en esta PC: no se puede guardar ahora. No borres lo cargado y probá de nuevo cuando vuelva.'; pintarRed(); return false; }
   var local = {}; Object.keys(r).forEach(function (k) { local[k] = r[k]; });
   var previo = r.id ? E.abiertos.concat(E.dia).filter(function (x) { return x.id === r.id; })[0] : null;
@@ -1957,7 +2003,7 @@ function enviarCarga(pedido, r, estado, texto, reintentar) {
     E.abiertos = E.abiertos.filter(function (x) { return x.id !== local.id; });
     if (E.mes) delete E.mes[local.id];
     if (previo) incorporar(previo);
-    sincronizar(true);
+    if (err.codigo !== 'RED') sincronizar(true);
     pintar();
     var falloRed = err.codigo === 'RED';
     var mostrar = function (hechoYa) {
@@ -1968,8 +2014,10 @@ function enviarCarga(pedido, r, estado, texto, reintentar) {
       else avisar('No se guardó ' + r.patente + ': ' + err.message, 'error');
     };
     if (!falloRed) return mostrar(false);
-    // la respuesta pudo perderse con la carga ya hecha: se consulta al servidor antes de decir que falló
-    sincronizar(true).then(function () { mostrar(E.sincOk && yaGuardado(pedido, r)); pintar(); });
+    // la respuesta pudo perderse con la carga ya hecha: se consulta al servidor y, si no está, se vuelve a mandar sola
+    if (document.contains(caja)) { caja.className = 'hecho espera'; caja.innerHTML = '<span>' + esc(texto) + ' · se cortó la conexión. <b>Se está reintentando sola: no la vuelvas a cargar ni cierres esta página.</b></span>'; }
+    recuperarCarga({ pedido: pedido, r: r, local: local }, function (registro) { if (registro) incorporar(registro, local.id); mostrar(true); pintar(); sincronizar(true); },
+      function (motivo) { if (motivo) { falloRed = false; err = motivo; } mostrar(false); sincronizar(true); });
   });
 }
 
@@ -3805,7 +3853,8 @@ function pintarRed() {
   var mal = sinInternet() || (E.token && !E.sincOk);
   el.hidden = !mal;
   if (mal) el.innerHTML = '<b>Sin conexión con el servidor.</b> ' + (sinInternet() ? 'Revisá el cable o el wifi de la PC. ' : 'Puede ser una caída momentánea. ') +
-    'Lo que cargues ahora <b>no se guarda</b> hasta que vuelva la conexión; no pierdas el papel o anotá los datos.';
+    (E.espera.length ? '<b>Hay ' + E.espera.length + (E.espera.length === 1 ? ' carga esperando' : ' cargas esperando') + ':</b> se mandan solas cuando vuelva. No cierres esta página.'
+      : 'Lo que cargues ahora <b>no se guarda</b> hasta que vuelva la conexión; no pierdas el papel o anotá los datos.');
 }
 
 /* ---------- cierre por inactividad ---------- */
@@ -3816,7 +3865,7 @@ function ocultarInactividad() { INACT.avisando = false; var el = $('#inactividad
 function vigilarInactividad() {
   var lim = limiteInactividad() * 60000;
   if (!E.token || lim <= 0) return;
-  if (E.pendientes) { INACT.ult = Date.now(); return; }        // nunca se corta en medio de un guardado
+  if (E.pendientes || E.espera.length) { INACT.ult = Date.now(); return; }        // nunca se corta en medio de un guardado
   var quedan = lim - (Date.now() - INACT.ult), aviso = Math.min(60000, lim / 3);
   if (quedan <= 0) { ocultarInactividad(); cerrarSesion('Se cerró tu sesión porque no se usó el sistema durante un rato. Ingresá de nuevo.', true); return; }
   var el = $('#inactividad'); if (!el) return;
@@ -3831,6 +3880,11 @@ function armarComodidades() {
   $('#inactSeguir').onclick = actividad;
   ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'].forEach(function (ev) { document.addEventListener(ev, actividad, { passive: true, capture: true }); });
   window.addEventListener('online', function () { pintarRed(); if (E.token) sincronizar(true); });
+  // salir con algo sin confirmar pide confirmación
+  window.addEventListener('beforeunload', function (e) { if (E.token && (E.pendientes || E.espera.length)) { e.preventDefault(); e.returnValue = ''; } });
+  // mientras se está apretando un botón no se redibuja la pantalla: si no, el botón "desaparece" bajo el dedo y el toque se pierde
+  document.addEventListener('pointerdown', function () { APRETANDO = Date.now(); }, { passive: true, capture: true });
+  ['pointerup', 'pointercancel'].forEach(function (ev) { document.addEventListener(ev, function () { setTimeout(soltar, 30); }, { passive: true, capture: true }); });
   window.addEventListener('offline', pintarRed);
 }
 
@@ -3874,9 +3928,8 @@ function chipsChoferes(p) {
 }
 
 /* ---------- si se corta internet justo al guardar: se averigua si llegó a guardarse ---------- */
-function yaGuardado(pedido, r) {
-  var l = E.dia.concat(E.abiertos);
-  return l.some(function (x) {
+function yaGuardado(pedido, r, lista) {
+  return (lista || E.dia.concat(E.abiertos)).some(function (x) {
     if (x.pendiente || x.patente !== r.patente) return false;
     if (pedido.paso === 'salida') return x.fecha === r.fecha && x.salida === r.salida;
     if (pedido.paso === 'llegada') return x.id === r.id && x.llegada === r.llegada;
@@ -3884,12 +3937,60 @@ function yaGuardado(pedido, r) {
   });
 }
 
+/** Reintenta sola una salida o llegada que quedó sin confirmar por un corte.
+ * Primero pregunta a la base si ya está; sólo si NO está la vuelve a mandar, y nunca antes de 9 s (la base corta cualquier
+ * pedido a los 8 s, así que el intento anterior ya no puede guardarse después). Por eso no duplica. */
+function recuperarCarga(c, listo, abandonar) {
+  var inicio = Date.now(), vuelta = 0, usuario = E.usuario.nombre;
+  E.espera.push(c); incorporar(c.local); pintarSinc(); pintar();
+  var terminar = function (hacer, dato) { E.espera = E.espera.filter(function (x) { return x !== c; }); quitarLocal(c.local); pintarSinc(); hacer(dato); };
+  var otra = function () {
+    if (Date.now() - inicio > 15 * 60000) return terminar(abandonar);
+    vuelta++; setTimeout(revisar, vuelta < 4 ? 3000 : 10000);
+  };
+  var revisar = function () {
+    if (E.espera.indexOf(c) < 0) return;                                   // la persona cerró sesión y aceptó descartarla
+    if (!E.token || E.usuario.nombre !== usuario) return otra();           // venció la sesión: sigue apenas vuelva a ingresar
+    llamar('cambios', { fecha: hoy(), forzar: true }).then(function (d) {
+      if (yaGuardado(c.pedido, c.r, (d.dia || []).concat(d.abiertos || []))) return terminar(listo);
+      if (Date.now() - inicio < 9000) return otra();
+      return escribir('guardarRegistro', c.pedido).then(function (g) { if (g.novedad) E.novedades.push(g.novedad); terminar(listo, g.registro); }, function (err) {
+        if (/^(RED|OCUPADO|SESION)$/.test(err.codigo)) otra(); else terminar(abandonar, err);
+      });
+    }, otra);
+  };
+  setTimeout(revisar, 300);
+}
+function quitarLocal(l) {
+  var otro = function (x) { return x.id !== l.id; };
+  E.dia = E.dia.filter(otro); E.abiertos = E.abiertos.filter(otro); if (E.mes && !l.usrSal) delete E.mes[l.id];
+}
+
+/* ---------- no redibujar mientras se aprieta ---------- */
+var APRETANDO = 0, PINTAR_DESPUES = false;
+function soltar() { APRETANDO = 0; if (PINTAR_DESPUES) { PINTAR_DESPUES = false; pintar(); } }
+
+/* ---------- versión nueva: se actualiza sola cuando nadie está usando la pantalla ---------- */
+var NUEVA = '';
+function buscarVersion() {
+  if (window.__DEMO_UL || !window.UL_VERSION || !window.fetch) return;
+  fetch('sw.js?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+    var m = /^\/\/ versión (\w+)/.exec(t); NUEVA = m && m[1] !== window.UL_VERSION ? m[1] : '';
+  }).catch(function () { /* sin red: se mira más tarde */ });
+}
+function actualizarSiLibre() {
+  if (!NUEVA || E.pendientes || E.espera.length || modalAbierto || G.modo || sinInternet() || Date.now() - INACT.ult < 60000) return;
+  if (E.token ? ($('#gPatente') && $('#gPatente').value) : $('#pin').value) return;
+  try { if (sessionStorage.getItem('ul.recarga') === NUEVA) return; sessionStorage.setItem('ul.recarga', NUEVA); } catch (e) { return; }   // una sola vez por versión
+  location.reload();
+}
+
 /* ============================================================ PATENTES (reemplaza a "Novedades" en el menú)
  * Para dar de alta una patente que no figura en el sistema, en pocos pasos y sin entrar a Datos base.
  *   - Seguridad: sólo puede AGREGAR (la unidad queda en su planta). No modifica ni da de baja: eso es de los jefes.
  *   - Supervisor / administrador: además eligen la planta y, más abajo, siguen teniendo el tablero de novedades de taller.
  * La base valida todo de nuevo (acción altaUnidad): formato de patente, que no exista, planta y listas. */
-var PT = { buscar: '', ultima: '' };
+var PT = { buscar: '', ultima: '', tipo: '', planta: '' };
 
 function patenteFormatoOk(p) { return /^([A-Z]{3}[0-9]{3}|[A-Z]{2}[0-9]{3}[A-Z]{2}|[A-Z][0-9]{3}[A-Z]{3}|[0-9]{3}[A-Z]{3})$/.test(p); }
 function plantaParaAlta() { return E.usuario.rol === 'SEGURIDAD' && E.usuario.planta ? E.usuario.planta : (E.planta || ''); }
@@ -3910,6 +4011,7 @@ function vistaPatentes() {
     '<div id="ptHecho"></div></div></section>' : '';
   var lista = '<section class="tarjeta"><header><h2>Vehículos ' + (E.planta ? 'de ' + esc(E.planta) : 'cargados') + '</h2><span class="tenue num" id="ptCuenta"></span><span class="espacio"></span>' +
     '<input class="entrada" id="ptBuscar" style="width:220px" placeholder="Buscar patente, servicio o chofer" aria-label="Buscar vehículos" value="' + esc(PT.buscar) + '"></header>' +
+    (esAdmin() ? '<div class="cuerpo pt-filtros"><div class="chips" id="ptTipos"></div><span class="espacio"></span>' + (E.planta ? '' : '<select class="entrada" id="ptPlantaF" aria-label="Filtrar por planta">' + opciones(E.listas.plantas, PT.planta, 'Todas las plantas') + '</select>') + '<button class="btn chico" type="button" id="ptExcel">Clasificar desde Excel</button></div>' : '') +
     '<div class="tabla-cont" id="ptLista"></div></section>';
   var nov = esJefe() ? '<details class="tarjeta" id="ptNovedades"' + (E.novedades.some(function (n) { return n.estado !== 'RESUELTA'; }) ? ' open' : '') + '>' +
     '<summary class="resumen-nov"><h2>Novedades de taller</h2><span class="tenue num" id="ptNovCuenta"></span></summary>' + vistaNovedades() + '</details>' : '';
@@ -3949,6 +4051,16 @@ function iniciarPatentes() {
     pat.focus();
   }
   $('#ptBuscar').oninput = function () { PT.buscar = this.value; pintarListaPatentes(); };
+  if ($('#ptTipos')) {   // sólo administrador: filtrar y clasificar por tipo
+    $('#ptTipos').onclick = function (e) { var b = e.target.closest('[data-t]'); if (b) { PT.tipo = b.getAttribute('data-t'); pintarListaPatentes(); } };
+    if ($('#ptPlantaF')) $('#ptPlantaF').onchange = function () { PT.planta = this.value; pintarListaPatentes(); };
+    $('#ptExcel').onclick = clasificarPegando;
+    $('#ptLista').onchange = function (e) {
+      var s = e.target.closest('select[data-tipo-de]'); if (!s) return;
+      var p = s.getAttribute('data-tipo-de'), antes = unidad(p).tipo || ''; s.disabled = true;
+      guardarTiposDe([{ patente: p, tipo: s.value }]).then(function () { avisar(p + ': ' + (unidad(p).tipo || 'sin tipo') + '.'); }, function (err) { s.disabled = false; s.value = antes; avisar('No se pudo cambiar el tipo: ' + err.message, 'error'); });
+    };
+  }
   if ($('#ptNovedades')) iniciarNovedades();
   pintarPatentes();
 }
@@ -3993,16 +4105,24 @@ function pintarListaPatentes() {
   var cont = $('#ptLista'); if (!cont) return;
   var q = sinAcentos(PT.buscar).trim(), qp = leerPatente(PT.buscar);
   var todas = Object.keys(E.unidades).map(function (k) { return E.unidades[k]; }).filter(function (u) { return !E.planta || u.planta === E.planta; });
+  var adm = esAdmin() && !!$('#ptTipos');
+  if (adm) {
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ptLista select')) return;   // eligiendo un tipo: no se redibuja
+    if (PT.planta && !E.planta) todas = todas.filter(function (u) { return u.planta === PT.planta; });
+    var n = {}; todas.forEach(function (u) { var k = u.tipo || '-'; n[k] = (n[k] || 0) + 1; });
+    $('#ptTipos').innerHTML = [['', 'Todos', todas.length]].concat(tiposLista().map(function (t) { return [t[0], t[0], n[t[0]] || 0]; }), [['-', 'Sin tipo', n['-'] || 0]]).map(function (x) { return '<button type="button" class="chip" data-t="' + esc(x[0]) + '" aria-pressed="' + (PT.tipo === x[0]) + '">' + esc(x[1]) + ' <b>' + x[2] + '</b></button>'; }).join('');
+    if (PT.tipo) todas = todas.filter(function (u) { return PT.tipo === '-' ? !u.tipo : u.tipo === PT.tipo; });
+  }
   var l = todas.filter(function (u) {
     return !q || (qp && u.patente.indexOf(qp) > -1) || sinAcentos([u.servicio, u.chofer, u.estado, u.planta].join(' ')).indexOf(q) > -1;
   }).sort(function (a, b) { return a.patente === PT.ultima ? -1 : b.patente === PT.ultima ? 1 : a.patente < b.patente ? -1 : 1; });
   $('#ptCuenta').textContent = q ? l.length + ' de ' + todas.length : todas.length;
   var max = 60, ver = l.slice(0, max);
-  cont.innerHTML = ver.length ? '<table class="tabla"><thead><tr><th>Patente</th><th>Planta</th><th>Servicio</th><th>Combustible</th><th class="num">Km</th><th>Chofer habitual</th><th>Estado</th></tr></thead><tbody>' +
+  cont.innerHTML = ver.length ? '<table class="tabla"><thead><tr><th>Patente</th>' + (adm ? '<th>Tipo</th>' : '') + '<th>Planta</th><th>Servicio</th><th>Combustible</th><th class="num">Km</th><th>Chofer habitual</th><th>Estado</th></tr></thead><tbody>' +
     ver.map(function (u) {
       var ab = abiertoDe(u.patente);
       var est = ab ? '<span class="pill calle">En la calle</span>' : u.estado && u.estado !== 'ACTIVA' ? '<span class="pill rojo">' + esc(u.estado) + '</span>' : '<span class="pill ok">En planta</span>';
-      return '<tr' + (u.patente === PT.ultima ? ' class="de-otro"' : '') + '><td>' + patHtml(u.patente) + '</td><td>' + esc(u.planta || '—') + '</td><td>' + esc(u.servicio || '—') + '</td><td>' + esc(u.producto || '—') + '</td>' +
+      return '<tr' + (u.patente === PT.ultima ? ' class="de-otro"' : '') + '><td>' + patHtml(u.patente) + '</td>' + (adm ? '<td><select class="entrada pt-tipo" data-tipo-de="' + esc(u.patente) + '" aria-label="Tipo de ' + esc(u.patente) + '">' + opciones(tiposLista().map(function (t) { return t[0]; }), u.tipo, '— sin tipo —') + '</select></td>' : '') + '<td>' + esc(u.planta || '—') + '</td><td>' + esc(u.servicio || '—') + '</td><td>' + esc(u.producto || '—') + '</td>' +
         '<td class="num">' + (u.km === '' || u.km === null || u.km === undefined ? '—' : esc(Number(u.km).toLocaleString('es-AR'))) + '</td><td>' + esc(u.chofer || '—') + '</td><td>' + est + '</td></tr>';
     }).join('') + '</tbody></table>' + (l.length > max ? '<div class="cuerpo nota">Se muestran ' + max + ' de ' + l.length + '. Escribí parte de la patente para encontrarla.</div>' : '')
     : '<div class="vacio-grande">' + (q ? 'Ninguna patente coincide con "' + esc(PT.buscar) + '".' + (qp.length >= 6 && puedeCargar() ? ' Si no está, agregala arriba.' : '') : 'No hay vehículos cargados.') + '</div>';
@@ -5118,6 +5238,298 @@ function pdfAnomalias(l, uni) {
   return pdf.generar('Anomalías de flota ' + periodo, pdfPie(pdf, m));
 }
 
+/* ============================================================ AUDITORÍA (sólo administrador)
+ * Consumo de cada vehículo con la cuenta de Flota: (litros / km) x 100 = litros cada 100 km, comparado con el rango normal de su tipo.
+ * Usa lo que ya carga seguridad: no agrega pasos ni avisos en la garita.
+ *   - Se suman TODOS los litros y TODOS los km del período y recién ahí se divide. Un viaje suelto engaña: el tanque no siempre se llena.
+ *   - GNC no se promedia: una unidad que cargó GNC en el período queda afuera entera (parte de sus km los hizo a gas).
+ *   - Un viaje sin km válido no entra ni con sus litros: si no, el consumo daría de más. Queda en "Datos a revisar". */
+var AU = { pestana: 'consumo', rapido: 'mes', desde: '', hasta: '', planta: '', tipo: '', texto: '', estado: '', regs: null, hist: null, histMas: false, cargando: false, error: '' };
+var MIN_CARGAS = 3, MIN_KM = 300, LITROS_CAMION = 600, KM_DIA = 1000;   // más de 1.000 km por día de viaje es un error de odómetro
+function diasDeViaje(r) { return r.fechaLle && r.fechaLle > r.fecha ? Math.round((fechaDe(r.fechaLle) - fechaDe(r.fecha)) / 86400000) + 1 : 1; }
+var ESTADOS_CO = { alto: ['Consumo alto', 'rojo'], bajo: ['Por debajo', 'calle'], ok: ['Normal', 'ok'], sintipo: ['Falta el tipo', 'gris'], sinrango: ['Sin rango', 'gris'], pocos: ['Pocos datos', 'gris'], gnc: ['Usa GNC', 'gris'], sincarga: ['Sin cargas', 'gris'] };
+
+function tiposLista() { return (E.listas.tipos || []); }
+function tipoDatos(nombre) { return tiposLista().filter(function (t) { return t[0] === nombre; })[0] || null; }
+function conRango(t) { return !!t && t[2] !== null && t[2] !== ''; }
+function rangoTxt(t) { return conRango(t) ? decimal(Number(t[1])) + ' a ' + decimal(Number(t[2])) : ''; }
+function uno(n) { return n === null ? '' : (Math.round(n * 10) / 10).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+function esGnc(p) { return /GNC|\bGAS\b/i.test(p || ''); }
+/** Un chasis o un semi carga más que un auto: el tope de "litros imposibles" depende del tipo. */
+function topeLitros(tipo) { var t = tipoDatos(tipo); return conRango(t) && Number(t[2]) > 12 ? Math.max(LITROS_CAMION, E.config.litrosMax) : E.config.litrosMax; }
+
+/** La cuenta de todos los vehículos del período. Devuelve { unidades, revisar }. */
+function calcularConsumo(regs) {
+  var por = {}, revisar = [], precios = preciosHabituales(regs);
+  var anota = function (r, motivo, tapa) { revisar.push({ r: r, motivo: motivo, fuera: !!tapa }); };
+  regs.forEach(function (r) {
+    if (r.estado === 'ANULADO') return;
+    var un = unidad(r.patente) || {}, u = por[r.patente] || (por[r.patente] = { patente: r.patente, tipo: un.tipo || '', planta: un.planta || r.planta || '', km: 0, litros: 0, importe: 0, viajes: 0, cargas: 0, gnc: esGnc(un.producto), fuera: 0, detalle: [] });
+    if (esGnc(r.producto)) u.gnc = true;
+    if (r.estado === ESTADO.ABIERTO) return;                       // todavía no volvió: entra cuando se cargue la llegada
+    var km = total(r), lit = typeof r.litros === 'number' && r.litros > 0 ? r.litros : 0, motivo = '';
+    if (lit > topeLitros(u.tipo)) motivo = u.tipo ? 'Son demasiados litros para una carga' : 'Muchos litros para una sola carga (si es un chasis o un semi, falta ponerle el tipo)';
+    else if (km === '' && typeof r.kmIni === 'number' && typeof r.kmFin === 'number') motivo = 'El km final no supera al inicial';
+    else if (km === '') motivo = r.usrLle === 'Sistema' ? 'Se cerró solo, sin llegada' : r.kmFin === '' ? (r.kmIni === '' ? 'Sin km' : 'Falta el km final') : 'Falta el km inicial';
+    else if (km > Math.min(E.config.kmExcluir, KM_DIA * diasDeViaje(r))) motivo = 'Recorrido imposible: ' + entero(km) + ' km';
+    var x = { r: r, km: km, litros: lit, motivo: motivo };
+    u.detalle.push(x);
+    if (motivo) { u.fuera++; anota(r, motivo, true); return; }
+    if (lit && combustibleDudoso({ litros: Math.min(lit, E.config.litrosMax), importe: typeof r.importe === 'number' ? r.importe * Math.min(lit, E.config.litrosMax) / lit : '', producto: r.producto }, precios) === 'precio') anota(r, 'El precio por litro no cierra: revisar litros o importe', false);
+    u.viajes++; u.km += km;
+    if (lit) { u.litros += lit; u.cargas++; if (typeof r.importe === 'number') u.importe += r.importe; }
+  });
+  revisar = revisar.filter(function (x) { return !por[x.r.patente].gnc; });   // las de GNC no se promedian: no hace falta corregirlas para esto
+  var l = Object.keys(por).map(function (p) { return por[p]; });
+  l.forEach(function (u) {
+    var t = tipoDatos(u.tipo);
+    u.consumo = !u.gnc && u.km > 0 && u.litros > 0 ? u.litros / u.km * 100 : null;
+    u.estado = u.gnc ? 'gnc' : u.consumo === null ? 'sincarga' : u.cargas < MIN_CARGAS || u.km < MIN_KM ? 'pocos' : !t ? 'sintipo' : !conRango(t) ? 'sinrango' : u.consumo > Number(t[2]) ? 'alto' : u.consumo < Number(t[1]) ? 'bajo' : 'ok';
+    // litros de más respecto del máximo normal: sirve para ordenar por lo que más cuesta
+    u.exceso = u.estado === 'alto' ? u.litros - u.km * Number(t[2]) / 100 : 0;
+    u.detalle.sort(function (a, b) { return a.r.fecha + (a.r.salida || '') < b.r.fecha + (b.r.salida || '') ? 1 : -1; });
+  });
+  var orden = { alto: 0, bajo: 1, ok: 2, sinrango: 3, sintipo: 3, pocos: 4, gnc: 5, sincarga: 6 };
+  l.sort(function (a, b) { return orden[a.estado] - orden[b.estado] || b.exceso - a.exceso || (b.consumo || 0) - (a.consumo || 0); });
+  revisar.sort(function (a, b) { return a.r.fecha < b.r.fecha ? 1 : a.r.fecha > b.r.fecha ? -1 : a.r.patente < b.r.patente ? -1 : 1; });
+  return { unidades: l, revisar: revisar };
+}
+
+/* ---------- pantalla ---------- */
+function vistaAuditoria() {
+  if (!AU.desde) { var rr = rangoRapido(AU.rapido); AU.desde = rr[0]; AU.hasta = rr[1]; }
+  var pes = [['consumo', 'Consumo por vehículo'], ['revisar', 'Datos a revisar'], ['actividad', 'Actividad de usuarios']];
+  return '<div class="vista"><section class="tarjeta"><header><h2>Auditoría</h2><div class="pestanas" id="auPes">' +
+    pes.map(function (p) { return '<button type="button" class="chip" data-p="' + p[0] + '" aria-pressed="' + (AU.pestana === p[0]) + '">' + p[1] + '</button>'; }).join('') + '</div><span class="espacio"></span>' +
+    '<button class="btn" type="button" id="auPdf">Exportar a PDF</button><button class="btn primario" type="button" id="auExcel">Exportar a Excel</button></header>' +
+    '<div class="cuerpo"><div class="chips" id="auRangos" style="margin-bottom:10px">' + chipsRango(AU.rapido) + '</div><div class="grilla">' +
+    '<label class="campo c2"><span>Desde</span><input type="date" id="auDesde" value="' + AU.desde + '"></label>' +
+    '<label class="campo c2"><span>Hasta</span><input type="date" id="auHasta" value="' + AU.hasta + '"></label>' +
+    '<label class="campo c3"><span>Planta</span><select id="auPlanta">' + opciones(E.listas.plantas, AU.planta, 'Todas') + '</select></label>' +
+    '<label class="campo c2"><span>Tipo de vehículo</span><select id="auTipo">' + selectorTipos(AU.tipo) + '</select></label>' +
+    '<label class="campo c3"><span>Patente</span><input id="auTexto" value="' + esc(AU.texto) + '" placeholder="Buscar"></label></div></div></section><div id="auCuerpo"></div></div>';
+}
+function selectorTipos(v) {
+  return '<option value="">Todos</option>' + tiposLista().map(function (t) { return '<option value="' + esc(t[0]) + '"' + (v === t[0] ? ' selected' : '') + '>' + esc(t[0]) + '</option>'; }).join('') + '<option value="-"' + (v === '-' ? ' selected' : '') + '>Sin tipo</option>';
+}
+function iniciarAuditoria() {
+  $('#auPes').onclick = function (e) {
+    var b = e.target.closest('[data-p]'); if (!b) return; AU.pestana = b.getAttribute('data-p'); AU.estado = '';
+    $$('.chip', this).forEach(function (c) { c.setAttribute('aria-pressed', String(c === b)); }); traerAuditoria();
+  };
+  $('#auRangos').onclick = function (e) {
+    var b = e.target.closest('[data-rango]'); if (!b) return; AU.rapido = b.getAttribute('data-rango'); var rr = rangoRapido(AU.rapido); AU.desde = rr[0]; AU.hasta = rr[1];
+    $('#auDesde').value = AU.desde; $('#auHasta').value = AU.hasta; $$('.chip', this).forEach(function (c) { c.setAttribute('aria-pressed', String(c === b)); }); traerAuditoria();
+  };
+  var fechas = function () {
+    var a = $('#auDesde').value, b = $('#auHasta').value; if (!a || !b) return;
+    if (a > b) return avisar('La fecha "desde" es posterior a "hasta".', 'error');
+    AU.desde = a; AU.hasta = b; AU.rapido = ''; $$('#auRangos .chip').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); }); traerAuditoria();
+  };
+  $('#auDesde').onchange = fechas; $('#auHasta').onchange = fechas;
+  $('#auPlanta').onchange = function () { AU.planta = this.value; pintarAuditoria(); };
+  $('#auTipo').onchange = function () { AU.tipo = this.value; pintarAuditoria(); };
+  $('#auTexto').oninput = function () { AU.texto = this.value; pintarAuditoria(); };
+  $('#auCuerpo').onclick = function (e) {
+    var b = e.target.closest('[data-au-est]'); if (b) { AU.estado = b.getAttribute('data-au-est'); return pintarAuditoria(); }
+    if (e.target.closest('#auRangosTipo')) return editarRangos();
+    if (e.target.closest('#auClasificar')) return clasificarPegando();
+    if (e.target.closest('[data-ficha], select')) return;
+    var v = e.target.closest('tr[data-au-u]'); if (v) return abrirConsumo(v.getAttribute('data-au-u'));
+    var r = e.target.closest('tr[data-au-r]'); if (r) abrirPorId(r.getAttribute('data-au-r'));
+  };
+  $('#auPdf').onclick = function () { exportarAuditoria('pdf'); };
+  $('#auExcel').onclick = function () { exportarAuditoria('xlsx'); };
+  traerAuditoria();
+}
+function abrirPorId(id) { llamar('tickets', { movimiento: id }).then(function (d) { abrirRegistro(d.registro); }, function (err) { avisar('No se pudo abrir el registro: ' + err.message, 'error'); }); }
+function traerAuditoria() {
+  AU.cargando = true; AU.error = ''; pintarAuditoria();
+  var clave = AU.desde + AU.hasta + AU.pestana;
+  var p = AU.pestana === 'actividad' ? llamar('historial', { filas: 20000 }).then(function (d) { AU.hist = d.entradas; AU.histMas = d.hayMas; }) : traerRango(AU.desde, AU.hasta).then(function (l) { AU.regs = l; });
+  p.then(function () { if (clave !== AU.desde + AU.hasta + AU.pestana) return; AU.cargando = false; pintarAuditoria(); },
+    function (err) { if (clave !== AU.desde + AU.hasta + AU.pestana) return; AU.cargando = false; AU.error = err.message; pintarAuditoria(); });
+}
+function pasaAu(patente, planta) {
+  var u = unidad(patente) || {}, q = leerPatente(AU.texto);
+  return (!AU.planta || (planta || u.planta) === AU.planta) && (!AU.tipo || (AU.tipo === '-' ? !u.tipo : u.tipo === AU.tipo)) && (!q || patente.indexOf(q) > -1);
+}
+function datosAuditoria() {
+  var c = calcularConsumo(AU.regs || []);
+  return { unidades: c.unidades.filter(function (u) { return pasaAu(u.patente, u.planta); }), revisar: c.revisar.filter(function (x) { return pasaAu(x.r.patente, x.r.planta); }) };
+}
+/** Promedio de un grupo: litros totales / km totales (no el promedio de los promedios). Sólo unidades con datos suficientes. */
+function promedioDe(l) {
+  var k = 0, li = 0, n = 0; l.forEach(function (u) { if (/^(alto|bajo|ok|sintipo|sinrango)$/.test(u.estado)) { k += u.km; li += u.litros; n++; } });
+  return { n: n, consumo: k ? li / k * 100 : null };
+}
+function pintarAuditoria() {
+  var c = $('#auCuerpo'); if (!c) return;
+  if (AU.cargando) { c.innerHTML = '<div class="tarjeta vacio-grande">Calculando…</div>'; return; }
+  if (AU.error) { c.innerHTML = '<div class="tarjeta vacio-grande">' + esc(AU.error) + '</div>'; return; }
+  c.innerHTML = AU.pestana === 'actividad' ? htmlActividad() : AU.pestana === 'revisar' ? htmlRevisar(datosAuditoria()) : htmlConsumo(datosAuditoria());
+}
+function pillConsumo(e) { return '<span class="pill ' + ESTADOS_CO[e][1] + '">' + ESTADOS_CO[e][0] + '</span>'; }
+function htmlConsumo(d) {
+  var cuenta = {}; d.unidades.forEach(function (u) { cuenta[u.estado] = (cuenta[u.estado] || 0) + 1; });
+  var l = d.unidades.filter(function (u) { return !AU.estado || u.estado === AU.estado; }), sinTipo = Object.keys(E.unidades).filter(function (p) { return !E.unidades[p].tipo && E.unidades[p].estado !== 'BAJA'; }).length;
+  var html = '<div class="kpis au-kpis">' + tiposLista().filter(function (t) { return d.unidades.some(function (u) { return u.tipo === t[0]; }); }).map(function (t) {
+    var suyos = d.unidades.filter(function (u) { return u.tipo === t[0]; }), g = promedioDe(suyos), gas = suyos.filter(function (u) { return u.gnc; }).length;
+    var mal = g.consumo !== null && conRango(t) && (g.consumo > Number(t[2]) || g.consumo < Number(t[1]));
+    return '<div class="kpi' + (mal ? ' ale' : '') + '"><span>' + esc(t[0]) + '</span><b class="num">' + (g.consumo === null ? '—' : uno(g.consumo)) + '</b> <small>l/100 km · ' + (conRango(t) ? 'normal ' + rangoTxt(t) : 'sin rango definido') + (g.n ? ' · ' + g.n + (g.n === 1 ? ' vehículo' : ' vehículos') : gas ? ' · ' + (gas === suyos.length ? 'todos usan GNC' : gas + ' usan GNC') : ' · pocos datos') + '</small></div>';
+  }).join('') + '</div>';
+  if (sinTipo) html += '<div class="tira au-tira"><span><b>' + sinTipo + (sinTipo === 1 ? ' vehículo no tiene' : ' vehículos no tienen') + ' tipo.</b> Sin el tipo se calcula el consumo, pero no se puede saber si está bien o mal.</span><button class="btn chico" type="button" id="auClasificar">Clasificar desde Excel</button></div>';
+  html += '<section class="tarjeta"><header><h2>Consumo por vehículo</h2><div class="chips"><button type="button" class="chip" data-au-est="" aria-pressed="' + !AU.estado + '">Todos <b>' + d.unidades.length + '</b></button>' +
+    Object.keys(ESTADOS_CO).filter(function (k) { return cuenta[k]; }).map(function (k) { return '<button type="button" class="chip" data-au-est="' + k + '" aria-pressed="' + (AU.estado === k) + '">' + ESTADOS_CO[k][0] + ' <b>' + cuenta[k] + '</b></button>'; }).join('') +
+    '</div><span class="espacio"></span><button class="btn chico" type="button" id="auRangosTipo">Rangos por tipo</button></header>' +
+    '<div class="cuerpo nota" style="padding-bottom:0">Consumo = (litros ÷ km) × 100, con todos los litros y km del ' + fechaLarga(AU.desde) + ' al ' + fechaLarga(AU.hasta) + '. Tocá un vehículo para ver sus viajes.</div>' +
+    '<div class="tabla-cont">' + (l.length ? '<table class="tabla"><thead><tr><th>Patente</th><th>Tipo</th><th>Planta</th><th class="der">Viajes</th><th class="der">Km</th><th class="der">Cargas</th><th class="der">Litros</th><th class="der">Litros cada 100 km</th><th>Normal</th><th>Estado</th></tr></thead><tbody>' +
+    l.slice(0, 500).map(function (u) {
+      return '<tr data-au-u="' + esc(u.patente) + '"><td>' + patHtml(u.patente) + '</td><td>' + esc(u.tipo || '—') + '</td><td>' + esc(u.planta) + '</td><td class="der num">' + u.viajes + '</td><td class="der num">' + entero(u.km) + '</td><td class="der num">' + u.cargas + '</td><td class="der num">' + decimal(Math.round(u.litros * 100) / 100) +
+        '</td><td class="der num au-valor">' + (u.gnc ? '<span class="tenue">no se promedia</span>' : u.consumo === null ? '—' : uno(u.consumo)) + '</td><td class="num">' + (rangoTxt(tipoDatos(u.tipo)) || '—') + '</td><td>' + pillConsumo(u.estado) + (u.fuera ? ' <span class="tenue">' + u.fuera + ' sin usar</span>' : '') + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<div class="vacio-grande">No hay vehículos con esos filtros en el período.</div>') + '</div></section>' +
+    '<p class="nota">"Pocos datos": menos de ' + MIN_CARGAS + ' cargas o de ' + MIN_KM + ' km en el período; el número se muestra pero no alcanza para sacar conclusiones. "Usa GNC": cargó GNC en el período, así que no se promedia. "Sin usar": viajes con litros o km faltantes o imposibles; están en Datos a revisar.</p>';
+  return html;
+}
+function htmlRevisar(d) {
+  var por = {}; d.revisar.forEach(function (x) { var k = x.motivo.replace(/:.*| \(.*/, ''); por[k] = (por[k] || 0) + 1; });
+  var l = d.revisar.filter(function (x) { return !AU.estado || x.motivo.indexOf(AU.estado) === 0; });
+  return '<section class="tarjeta"><header><h2>Datos a revisar</h2><div class="chips"><button type="button" class="chip" data-au-est="" aria-pressed="' + !AU.estado + '">Todos <b>' + d.revisar.length + '</b></button>' +
+    Object.keys(por).sort(function (a, b) { return por[b] - por[a]; }).map(function (k) { return '<button type="button" class="chip" data-au-est="' + esc(k) + '" aria-pressed="' + (AU.estado === k) + '">' + esc(k) + ' <b>' + por[k] + '</b></button>'; }).join('') + '</div></header>' +
+    '<div class="cuerpo nota" style="padding-bottom:0">Viajes que no cierran para calcular el consumo. Tocá uno para corregirlo: la cuenta se actualiza sola.</div><div class="tabla-cont">' +
+    (l.length ? '<table class="tabla"><thead><tr><th>Fecha</th><th>Patente</th><th>Planta</th><th>Qué pasa</th><th class="der">Km inicial</th><th class="der">Km final</th><th class="der">Litros</th><th class="der">Importe</th><th>Chofer</th><th>Cargó</th></tr></thead><tbody>' + l.slice(0, 500).map(function (x) {
+      var r = x.r; return '<tr data-au-r="' + esc(r.id) + '"><td class="num">' + fechaCorta(r.fecha) + '</td><td>' + patHtml(r.patente) + '</td><td>' + esc(r.planta) + '</td><td>' + esc(x.motivo) + '</td><td class="der num">' + entero(r.kmIni) + '</td><td class="der num">' + entero(r.kmFin) + '</td><td class="der num">' + decimal(r.litros) + '</td><td class="der num">' + plata(r.importe) + '</td><td>' + esc(r.chofer) + '</td><td class="tenue">' + esc(r.usrLle || r.usrSal || (r.origen === 'excel' ? 'Planilla Excel' : '')) + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<div class="vacio-grande">No hay datos para revisar con esos filtros.</div>') + '</div></section>';
+}
+function actividadUsuarios() {
+  var por = {};
+  (AU.hist || []).forEach(function (x) {
+    if (x[0] < AU.desde || x[0] > AU.hasta || x[3] === '') return;
+    var u = por[x[2]] || (por[x[2]] = { usuario: x[2], rol: x[3], salidas: 0, llegadas: 0, combustible: 0, correcciones: 0, anulaciones: 0, otras: 0, fallidos: 0, ultima: '' }), a = x[4];
+    var k = /^Ingreso fallido/.test(a) ? 'fallidos' : /^Ingreso/.test(a) ? '' : a === 'Salida' || a === 'Salida completada' ? 'salidas' : /^Llegada/.test(a) ? 'llegadas' : /Combustible|Ticket (agregado)/.test(a) ? 'combustible' : /Correcci|modificad|Restaur/.test(a) ? 'correcciones' : /Anula|eliminad|borrad/i.test(a) ? 'anulaciones' : 'otras';
+    if (k) u[k]++; var m = x[0] + ' ' + x[1]; if (m > u.ultima) u.ultima = m;
+  });
+  return Object.keys(por).map(function (k) { return por[k]; }).sort(function (a, b) { return (b.salidas + b.llegadas) - (a.salidas + a.llegadas); });
+}
+function htmlActividad() {
+  var l = actividadUsuarios(), h = AU.hist || [], corta = AU.histMas && h.length && h[h.length - 1][0] >= AU.desde;
+  return '<section class="tarjeta"><header><h2>Qué hizo cada usuario</h2><span class="tenue">del ' + fechaLarga(AU.desde) + ' al ' + fechaLarga(AU.hasta) + '</span></header>' + (corta ? '<div class="cuerpo nota">El historial es muy largo: se cuenta desde el ' + fechaLarga(h[h.length - 1][0]) + '. Elegí un período más corto.</div>' : '') + '<div class="tabla-cont">' +
+    (l.length ? '<table class="tabla"><thead><tr><th>Usuario</th><th>Rol</th><th class="der">Salidas</th><th class="der">Llegadas</th><th class="der">Combustible</th><th class="der">Correcciones</th><th class="der">Anulaciones</th><th class="der">Otras</th><th class="der">Ingresos fallidos</th><th>Última acción</th></tr></thead><tbody>' + l.map(function (u) {
+      return '<tr style="cursor:default"><td><b>' + esc(u.usuario) + '</b></td><td>' + esc(nombreRol(u.rol)) + '</td>' + ['salidas', 'llegadas', 'combustible', 'correcciones', 'anulaciones', 'otras', 'fallidos'].map(function (k) { return '<td class="der num">' + (u[k] || '') + '</td>'; }).join('') + '<td class="num">' + fechaCorta(u.ultima.substr(0, 10)) + ' ' + u.ultima.substr(11, 5) + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<div class="vacio-grande">No hay actividad en el período.</div>') + '</div></section><p class="nota">El detalle de cada acción está en Historial.</p>';
+}
+/** Los viajes que forman la cuenta de un vehículo, para poder comprobarla. */
+function abrirConsumo(p) {
+  var u = datosAuditoria().unidades.filter(function (x) { return x.patente === p; })[0]; if (!u) return;
+  var t = tipoDatos(u.tipo);
+  var m = abrirModal('<header>' + patHtml(p, 'grande') + pillConsumo(u.estado) + '<h2 class="tenue" style="font-weight:500">' + esc([u.tipo || 'Sin tipo', u.planta].filter(Boolean).join(' · ')) + '</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
+    '<div class="au-cuenta">' + (u.gnc ? 'Cargó GNC en el período: no se promedia.' : u.consumo === null ? 'No tiene cargas de combustible con km en el período.' :
+      '<span>(' + decimal(Math.round(u.litros * 100) / 100) + ' litros ÷ ' + entero(u.km) + ' km) × 100 =</span> <b class="num">' + uno(u.consumo) + ' litros cada 100 km</b>' + (conRango(t) ? ' <span class="tenue">normal ' + rangoTxt(t) + (u.exceso > 0 ? ' · unos ' + entero(Math.round(u.exceso)) + ' litros de más en el período' : '') + '</span>' : '')) + '</div>' +
+    '<div class="tabla-cont" style="max-height:50vh;overflow:auto"><table class="tabla justa"><thead><tr><th>Fecha</th><th>Chofer</th><th class="der">Km inicial</th><th class="der">Km final</th><th class="der">Km</th><th class="der">Litros</th><th>Producto</th><th>Entra en la cuenta</th></tr></thead><tbody>' + u.detalle.map(function (x) {
+      return '<tr data-au-r="' + esc(x.r.id) + '"' + (x.motivo ? ' class="au-fuera"' : '') + '><td class="num">' + fechaCorta(x.r.fecha) + '</td><td>' + esc(x.r.chofer) + '</td><td class="der num">' + entero(x.r.kmIni) + '</td><td class="der num">' + entero(x.r.kmFin) + '</td><td class="der num">' + entero(x.km) + '</td><td class="der num">' + (x.litros ? decimal(x.litros) : '') + '</td><td>' + esc(x.r.producto) + '</td><td>' + (u.gnc ? 'No: usa GNC' : x.motivo ? 'No: ' + esc(x.motivo.charAt(0).toLowerCase() + x.motivo.substr(1)) : 'Sí') + '</td></tr>';
+    }).join('') + '</tbody></table></div></div><footer><span class="nota">Un viaje suelto no dice el consumo: el tanque no siempre se llena en el mismo viaje.</span><span class="espacio"></span><button class="btn primario" type="button" data-cerrar>Cerrar</button></footer>', 'ancha');
+  m.onclick = function (e) { var tr = e.target.closest('tr[data-au-r]'); if (tr) abrirPorId(tr.getAttribute('data-au-r')); };
+}
+
+/* ---------- rangos y clasificación ---------- */
+function editarRangos() {
+  modalFicha('Consumo normal por tipo', '<p class="nota c12" style="margin:0">Litros cada 100 km. Los valores iniciales son los que pasó Flota. Un tipo sin rango se calcula igual, pero no se marca como alto o normal.</p>' + tiposLista().map(function (t, i) {
+    return '<div class="c4 au-rt"><b>' + esc(t[0]) + '</b></div><label class="campo c4"><span>Desde</span><input id="rtA' + i + '" class="num" inputmode="decimal" value="' + (conRango(t) ? decimal(Number(t[1])) : '') + '"></label><label class="campo c4"><span>Hasta</span><input id="rtB' + i + '" class="num" inputmode="decimal" value="' + (conRango(t) ? decimal(Number(t[2])) : '') + '"></label>';
+  }).join(''), function () {
+    var l = tiposLista().map(function (t, i) { return [t[0], leerNumero($('#rtA' + i).value), leerNumero($('#rtB' + i).value)]; });
+    if (l.some(function (x) { return (x[1] === '') !== (x[2] === '') || (x[2] !== '' && x[2] <= x[1]); })) { $('#fMsg').textContent = 'En cada tipo, "hasta" tiene que ser mayor que "desde" (o dejar los dos vacíos).'; return null; }
+    return escribir('guardarTipos', { tipos: l }).then(function (r) { E.listas.tipos = l; pintarAuditoria(); return r; });
+  });
+}
+/** Tipo del sistema a partir de las celdas de un renglón (marca, modelo, tipo…). '' si no se reconoce.
+ * En el Excel de Flota las Hiace figuran como "Camioneta": se reconocen por el modelo. "Semi" es el acoplado; el que tiene motor es el tractor. */
+function reconocerTipo(celdas) {
+  var l = celdas.map(function (c) { return sinAcentos(c).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+  if (tipoDatos('HIACE') && l.some(function (c) { return /\b(hi ?ace|giace|jiace|yace)\b/.test(c); })) return 'HIACE';
+  var ex = tiposLista().filter(function (x) { var n = sinAcentos(x[0]); return l.some(function (c) { return c === n || c === n + 's' || c === n + 'es'; }); })[0]; if (ex) return ex[0];
+  var pistas = [['TRACTOR', /^(semi|semis|semi tractor|camion tractor)$/], ['CHASIS', /^(chassis|chasi|chasises)$/], ['UTILITARIO', /^(utilit\w*|unidad(es)? chicas?|livianas?|liviano)$/]];
+  var hit = pistas.filter(function (p) { return tipoDatos(p[0]) && l.some(function (c) { return p[1].test(c); }); })[0];
+  return hit ? hit[0] : '';
+}
+/** Lee lo pegado desde un Excel: en cada renglón busca una patente y un tipo, en cualquier columna. */
+function leerClasificacion(txt) {
+  var r = { items: {}, sinTipo: [], noFigura: [], renglones: 0 };
+  String(txt).split(/\r?\n/).forEach(function (l) {
+    if (!l.trim()) return;
+    var cel = l.split(/\t|;|,/).map(function (c) { return c.trim(); }), pat = '';
+    cel.forEach(function (c) { var p = leerPatente(c); if (!pat && (unidad(p) || patenteFormatoOk(p))) pat = p; });
+    if (!pat && cel.length === 1) { var m = /^\s*([A-Za-z]{2,3}[\s-]?\d{3}[\s-]?[A-Za-z]{0,2})\s+(.+)$/.exec(l); if (m) { pat = leerPatente(m[1]); cel = [m[2]]; } }
+    if (!pat) return;                                               // encabezado o renglón sin patente
+    r.renglones++;
+    if (!unidad(pat)) { r.noFigura.push(pat); return; }
+    var tipo = reconocerTipo(cel.filter(function (c) { return leerPatente(c) !== pat; }));
+    if (tipo) r.items[pat] = tipo; else r.sinTipo.push(pat);
+  });
+  return r;
+}
+function clasificarPegando() {
+  var m = abrirModal('<header><h2>Clasificar vehículos desde Excel</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo"><p style="margin-top:0">En el Excel de Flota seleccioná todo (Ctrl+A), copialo y pegalo acá. Sólo se clasifican los vehículos que ya están en el sistema. Tipos: ' + tiposLista().map(function (t) { return esc(t[0]); }).join(', ') + '.</p>' +
+    '<label class="campo"><span>Pegá acá</span><textarea id="clTxt" rows="9" class="mono" placeholder="AB123CD&#9;UTILITARIO&#10;AC456EF&#9;CHASIS" autofocus></textarea></label><div id="clRes" class="nota" role="status">Todavía no hay nada pegado.</div></div><footer><span class="espacio"></span><button class="btn" type="button" data-cerrar>Cancelar</button><button class="btn primario" type="button" id="clOk" disabled>Clasificar</button></footer>');
+  var leido = null, ok = $('#clOk', m), corta = function (l) { return l.slice(0, 12).map(esc).join(', ') + (l.length > 12 ? ' y ' + (l.length - 12) + ' más' : ''); };
+  $('#clTxt', m).oninput = function () {
+    leido = leerClasificacion(this.value); var ps = Object.keys(leido.items), por = {}; ps.forEach(function (p) { por[leido.items[p]] = (por[leido.items[p]] || 0) + 1; });
+    var cambian = ps.filter(function (p) { return (unidad(p).tipo || '') !== leido.items[p]; }).length, pisa = ps.filter(function (p) { var t = unidad(p).tipo; return t && t !== leido.items[p]; }).length;
+    $('#clRes', m).innerHTML = !leido.renglones ? 'No se encontró ninguna patente en lo pegado.' : '<b>' + ps.length + ' reconocidos</b> (' + Object.keys(por).map(function (k) { return esc(k) + ' ' + por[k]; }).join(', ') + ')' + (cambian < ps.length ? '; ' + (ps.length - cambian) + ' ya estaban así' : '') + '.' + (pisa ? '<br>' + pisa + ' cambian el tipo que tenían.' : '') +
+      (leido.sinTipo.length ? '<br><b>' + leido.sinTipo.length + ' sin un tipo reconocible</b> (no se tocan): ' + corta(leido.sinTipo) : '') + (leido.noFigura.length ? '<br>' + leido.noFigura.length + ' del Excel no están en el sistema (no se agregan)' + (leido.noFigura.length <= 12 ? ': ' + corta(leido.noFigura) : '') + '.' : '');
+    ok.disabled = !cambian; ok.textContent = cambian ? 'Clasificar ' + cambian : 'Clasificar';
+  };
+  ok.onclick = function () {
+    ok.disabled = true; var l = Object.keys(leido.items).map(function (p) { return { patente: p, tipo: leido.items[p] }; });
+    guardarTiposDe(l).then(function (r) { cerrarModal(); avisar(r.cambiadas + (r.cambiadas === 1 ? ' vehículo clasificado.' : ' vehículos clasificados.')); }, function (err) { ok.disabled = false; $('#clRes', m).textContent = 'No se guardó: ' + err.message; });
+  };
+}
+function guardarTiposDe(items) {
+  return escribir('clasificarUnidades', { items: items }).then(function (r) {
+    items.forEach(function (x) { var u = unidad(x.patente); if (u) u.tipo = x.tipo; });
+    if (E.vista === 'auditoria') pintarAuditoria(); if (E.vista === 'vehiculos') pintarListaPatentes();
+    return r;
+  });
+}
+
+/* ---------- exportar ---------- */
+function exportarAuditoria(ext) {
+  if (AU.cargando || AU.error) return avisar('Esperá a que termine de calcular.');
+  var r2 = function (n) { return Math.round(n * 100) / 100; }, filtros = [AU.planta || 'Todas las plantas', AU.tipo === '-' ? 'Sin tipo' : AU.tipo].filter(Boolean).join(' · ');
+  if (AU.pestana === 'actividad') {
+    var a = actividadUsuarios(); if (!a.length) return avisar('No hay actividad para exportar.');
+    var ta = ['Usuario', 'Rol', 'Salidas', 'Llegadas', 'Combustible', 'Correcciones', 'Anulaciones', 'Otras', 'Ingresos fallidos', 'Última acción'];
+    var fa = a.map(function (u) { return [u.usuario, nombreRol(u.rol), u.salidas, u.llegadas, u.combustible, u.correcciones, u.anulaciones, u.otras, u.fallidos, fechaLarga(u.ultima.substr(0, 10)) + ' ' + u.ultima.substr(11, 5)]; });
+    if (ext === 'xlsx') return bajar(nombreArchivo('Auditoria de actividad', AU.desde, AU.hasta, ext), armarLibro([{ nombre: 'Actividad', titulos: ta, anchos: [28, 16, 10, 10, 13, 14, 13, 9, 16, 20], filas: fa }]), TIPO_XLSX, 'Excel generado.');
+    return pdfAuditoria('Actividad de usuarios', '', [150, 80, 60, 60, 72, 76, 74, 54, 86, 74], ta, fa, [2, 3, 4, 5, 6, 7, 8]);
+  }
+  var d = datosAuditoria(), l = d.unidades.filter(function (u) { return AU.pestana !== 'consumo' || !AU.estado || u.estado === AU.estado; });
+  if (ext === 'xlsx') {
+    if (!l.length) return avisar('No hay vehículos para exportar.');
+    var viajes = []; l.forEach(function (u) { u.detalle.forEach(function (x) { viajes.push([u.patente, u.tipo, XL.fecha(x.r.fecha), x.r.chofer, x.r.kmIni, x.r.kmFin, x.km, x.litros || '', x.r.producto, u.gnc ? 'No: usa GNC' : x.motivo ? 'No: ' + x.motivo : 'Sí']); }); });
+    return bajar(nombreArchivo('Auditoria de consumo', AU.desde, AU.hasta, ext), armarLibro([
+      { nombre: 'Consumo', titulos: ['Patente', 'Tipo', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal desde', 'Normal hasta', 'Estado', 'Viajes sin usar', 'Importe'], anchos: [12, 14, 16, 9, 11, 9, 12, 18, 13, 13, 16, 14, 16],
+        filas: l.map(function (u) { var t = tipoDatos(u.tipo); return [u.patente, u.tipo, u.planta, u.viajes, u.km, u.cargas, r2(u.litros), u.consumo === null ? '' : r2(u.consumo), conRango(t) ? Number(t[1]) : '', conRango(t) ? Number(t[2]) : '', ESTADOS_CO[u.estado][0], u.fuera || '', XL.num(r2(u.importe), 5)]; }) },
+      { nombre: 'Viajes', titulos: ['Patente', 'Tipo', 'Fecha', 'Chofer', 'Km inicial', 'Km final', 'Km', 'Litros', 'Producto', 'Entra en la cuenta'], anchos: [12, 14, 12, 30, 11, 11, 9, 10, 12, 44], filas: viajes },
+      { nombre: 'A revisar', titulos: ['Fecha', 'Patente', 'Planta', 'Qué pasa', 'Km inicial', 'Km final', 'Litros', 'Importe', 'Chofer'], anchos: [12, 12, 16, 50, 11, 11, 10, 16, 30],
+        filas: d.revisar.map(function (x) { var r = x.r; return [XL.fecha(r.fecha), r.patente, r.planta, x.motivo, r.kmIni, r.kmFin, r.litros, XL.num(r.importe, 5), r.chofer]; }) }]), TIPO_XLSX, 'Excel generado con ' + l.length + ' vehículos.');
+  }
+  if (AU.pestana === 'revisar') {
+    if (!d.revisar.length) return avisar('No hay datos para revisar.');
+    return pdfAuditoria('Datos a revisar', filtros, [56, 60, 84, 260, 66, 66, 60, 134], ['Fecha', 'Patente', 'Planta', 'Qué pasa', 'Km inicial', 'Km final', 'Litros', 'Chofer'], d.revisar.map(function (x) { var r = x.r; return [fechaLarga(r.fecha), r.patente, r.planta, x.motivo, entero(r.kmIni), entero(r.kmFin), decimal(r.litros), r.chofer]; }), [4, 5, 6]);
+  }
+  if (!l.length) return avisar('No hay vehículos para exportar.');
+  pdfAuditoria('Consumo por vehículo', filtros, [70, 84, 100, 56, 70, 56, 76, 100, 74, 100], ['Patente', 'Tipo', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal', 'Estado'], l.map(function (u) {
+    return [u.patente, u.tipo || 'Sin tipo', u.planta, String(u.viajes), entero(u.km), String(u.cargas), decimal(r2(u.litros)), u.consumo === null ? '—' : uno(u.consumo), rangoTxt(tipoDatos(u.tipo)) || '—', ESTADOS_CO[u.estado][0]];
+  }), [3, 4, 5, 6, 7]);
+}
+function pdfAuditoria(titulo, filtros, anchos, titulos, filas, derecha) {
+  var pdf = new Pdf(842, 595), m = 28, periodo = fechaLarga(AU.desde) + ' al ' + fechaLarga(AU.hasta);
+  pdfBanda(pdf, m, 52, titulo, 'Auditoría · Control de Unidades Livianas', periodo, filtros);
+  var y = 66; if (titulo.indexOf('Consumo') === 0) { pdf.texto(m, y + 6, 'Consumo = (litros / km) x 100, con todos los litros y km del período. GNC no se promedia.', { tam: 8.5, color: PDF_C.gris }); y += 16; }
+  pdfTabla(pdf, titulos.map(function (t, i) { return { t: t, w: anchos[i], al: derecha.indexOf(i) > -1 ? 'der' : undefined }; }), filas.map(function (f) { return f.map(String); }), { x: m, y: y, alto: 14, tam: 8, arriba: 30, fondo: 40 });
+  bajar(nombreArchivo('Auditoria - ' + titulo, AU.desde, AU.hasta, 'pdf'), pdf.generar('Auditoría ' + periodo, pdfPie(pdf, m)), 'application/pdf', 'PDF generado.');
+}
+
 /* ============================================================ navegación, ingreso y arranque */
 /* Íconos del menú (trazos simples, se ven bien en cualquier pantalla). */
 function ico(d, extra) { return '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>'; }
@@ -5134,6 +5546,7 @@ var ICONOS = {
   datos: ico('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'),
   usuarios: ico('<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.4.6 4 2.4 4 5.4"/>'),
   historial: ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  auditoria: ico('<path d="M9 3h6a1 1 0 0 1 1 1v2H8V4a1 1 0 0 1 1-1z"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><path d="m8.5 14 2.5 2.5 4.5-5"/>'),
   anomalias: ico('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>')
 };
 var esPantallaCarga = function (v) { return v === 'salidas' || v === 'llegadas' || v === 'combustible'; };
@@ -5149,6 +5562,7 @@ var VISTAS = {
   alertas: { titulo: 'Alertas', html: vistaAlertas, iniciar: iniciarAlertas, pintar: pintarAlertas, quien: function () { return esJefe() || !puedeCargar(); } },
   panel: { titulo: 'Panel', html: vistaPanel, iniciar: iniciarPanel, pintar: function () {}, quien: function () { return esJefe() || !puedeCargar(); } },
   anomalias: { titulo: 'Anomalías flota', html: vistaAnomalias, iniciar: iniciarAnomalias, pintar: function () {}, quien: esAdmin },
+  auditoria: { titulo: 'Auditoría', html: vistaAuditoria, iniciar: iniciarAuditoria, pintar: function () {}, quien: esAdmin },
   datos: { titulo: 'Datos base', grupo: 'Administración', html: vistaDatos, iniciar: iniciarDatos, pintar: pintarDatos, quien: esJefe },
   usuarios: { titulo: 'Usuarios', html: vistaUsuarios, iniciar: iniciarUsuarios, pintar: pintarUsuarios, quien: esJefe },
   historial: { titulo: 'Historial', html: vistaHistorial, iniciar: iniciarHistorial, pintar: refrescarHistorial, quien: esJefe }
@@ -5156,12 +5570,13 @@ var VISTAS = {
 var relojes = [];
 function vistaPermitida(k) { return !!VISTAS[k] && (!VISTAS[k].quien || VISTAS[k].quien()); }
 
+var NAV_HTML = '';
 function pintarNav() {
   var al = alertas().filter(function (a) { return a.sev !== 'dato'; }), urg = al.filter(function (a) { return a.sev === 'critica'; }).length;
   var pend = E.novedades.filter(function (n) { return n.estado === 'PENDIENTE' && (!E.planta || !n.planta || n.planta === E.planta); }).length;
   var calle = dePlanta(E.abiertos).length;
   var grupo = '';
-  $('#nav').innerHTML = Object.keys(VISTAS).filter(vistaPermitida).map(function (k) {
+  var html = Object.keys(VISTAS).filter(vistaPermitida).map(function (k) {
     var v = VISTAS[k], cab = '';
     if (v.grupo && v.grupo !== grupo) { grupo = v.grupo; cab = '<div class="nav-grupo">' + esc(grupo) + '</div>'; }
     var globo = k === 'alertas' && al.length ? '<span class="globo' + (urg ? ' rojo' : '') + '">' + al.length + '</span>'
@@ -5169,6 +5584,7 @@ function pintarNav() {
       : k === 'llegadas' && calle ? '<span class="globo" title="Vehículos en la calle">' + calle + '</span>' : '';
     return cab + '<button type="button" data-vista="' + k + '"' + (E.vista === k ? ' aria-current="page"' : '') + '>' + (ICONOS[k] || '') + '<span>' + v.titulo + '</span>' + globo + '</button>';
   }).join('');
+  if (NAV_HTML !== html || !$('#nav').firstChild) { NAV_HTML = html; $('#nav').innerHTML = html; }   // sólo si cambió algo
   var t = $('#tituloVista'); if (t && VISTAS[E.vista]) t.textContent = VISTAS[E.vista].titulo;
 }
 function menuLateral(abrir) {
@@ -5188,6 +5604,7 @@ function irA(v) {
 /** Refresca lo que cambia solo (listas, contadores) sin tocar lo que el usuario está escribiendo. */
 function pintar() {
   if ($('#app').hidden) return;
+  if (APRETANDO && Date.now() - APRETANDO < 4000) { PINTAR_DESPUES = true; return; }
   pintarNav();
   VISTAS[E.vista].pintar();
 }
@@ -5241,9 +5658,13 @@ function pantallaIngreso(mensaje) {
     pintarUsuariosIngreso();
     estado.className = 'ing-estado ok'; estado.lastElementChild.textContent = 'Sistema en línea';
     $('#pin').focus();
-  }, function (err) { $('#errorIngreso').textContent = err.message; estado.className = 'ing-estado mal'; estado.lastElementChild.textContent = 'Sin conexión con el servidor'; });
+  }, function (err) { $('#errorIngreso').textContent = err.message; estado.className = 'ing-estado mal'; estado.lastElementChild.textContent = 'Sin conexión con el servidor · reintentando…';
+    setTimeout(function () { if (!$('#ingreso').hidden && !usuariosLista.length) pantallaIngreso(''); }, 8000); });
 }
 function cerrarSesion(mensaje, avisarSalida) {
+  if (mensaje === '' && E.token && E.espera.length) {
+    return confirmar('Hay una carga sin confirmar', 'Se cortó la conexión y ' + E.espera.map(function (c) { return c.r.patente; }).join(', ') + ' todavía se está reintentando. Si cerrás la sesión ahora, puede no quedar guardada.', 'Cerrar igual', function () { E.espera = []; cerrarSesion(''); });
+  }
   // salida voluntaria o por inactividad: primero avisa que se fue (deja de figurar en línea enseguida) y recién después cierra la sesión de Auth
   var avisoSalida = E.token && (mensaje === '' || avisarSalida) ? llamar('salir').catch(function () {}) : Promise.resolve();
   E.token = ''; avisoSalida.then(function () { guardarSesion(''); });
@@ -5278,13 +5699,14 @@ function entrar() {
     irA(E.usuario.rol === 'SEGURIDAD' ? 'salidas' : 'inicio');
     relojes.forEach(clearInterval);
     INACT.ult = Date.now();
-    relojes = [setInterval(tictac, 1000), setInterval(sincronizar, 10000), setInterval(pintar, 30000), setInterval(vigilarInactividad, 1000)];
-    UL_NUBE.escuchar(function () { sincronizar(); }); // Realtime: otra garita guardó algo → se actualiza al instante
+    relojes = [setInterval(tictac, 1000), setInterval(function () { sincronizar(); }, 10000), setInterval(function () { if (!E.mes) traerMes(); pintar(); }, 30000), setInterval(vigilarInactividad, 1000)];
+    UL_NUBE.escuchar(sincronizarPorAviso); // Realtime: otra garita guardó algo → se actualiza al instante
     traerMes();
   }, function (err) {
     if (err.codigo === 'SESION') return; // ya volvió a la pantalla de ingreso
-    $('#cargandoTxt').innerHTML = esc(err.message) + '<br><br><button class="btn primario" type="button" id="reintentar">Reintentar</button>';
+    $('#cargandoTxt').innerHTML = esc(err.message) + (err.codigo === 'RED' ? '<br>Se vuelve a intentar solo en unos segundos.' : '') + '<br><br><button class="btn primario" type="button" id="reintentar">Reintentar</button>';
     $('#reintentar').onclick = entrar;
+    if (err.codigo === 'RED') { var bot = $('#reintentar'); setTimeout(function () { if (document.contains(bot)) entrar(); }, 8000); }
   });
 }
 function pintarConectados() {
@@ -5332,6 +5754,7 @@ function abrirAyuda() {
     paso('Un chofer que no figura', 'Entrá a Choferes, escribí apellido y nombre y tocá "Agregar chofer".') +
     paso('Avisar un problema de la unidad', 'Escribilo en "Novedad para taller" al cargar la llegada. La unidad queda marcada hasta que un supervisor lo resuelva.') +
     paso('Buscar', 'En el buscador de patentes también podés escribir el apellido del chofer para encontrar la unidad que tiene en la calle.') +
+    (esAdmin() ? paso('Auditoría (sólo administrador)', 'Consumo de cada vehículo en litros cada 100 km: (litros ÷ km) × 100, con todos los viajes del período, comparado con el rango normal de su tipo. GNC no se promedia. También junta los viajes con datos que no cierran y lo que hizo cada usuario. El tipo de cada vehículo se pone en VEHÍCULOS o pegando un Excel.') : '') +
     (esAdmin() ? paso('Anomalías de flota (sólo administrador)', 'En el menú, ANOMALÍAS FLOTA junta lo que anota seguridad en salidas y llegadas, las novedades de taller y las observaciones de tickets, clasificado por tipo (daños, frenos, ruedas, combustible, etc.). Se filtra por fecha, planta, tipo, estado o patente y se exporta a PDF o Excel. Con GESTIONAR se pone cada anomalía en Pendiente, En taller (la unidad queda EN TALLER y la garita ve el aviso si la quieren sacar) o Solucionada (la unidad vuelve a quedar disponible).') : '') +
     '<div class="ayuda" style="margin-top:12px"><span><kbd>F2</kbd> nueva carga</span><span><kbd>Enter</kbd> avanzar y guardar</span><span><kbd>F4</kbd> sólo combustible</span><span><kbd>Esc</kbd> cancelar</span></div>'
     : paso('Tu usuario es de solo consulta', 'Podés ver Vehículos, Choferes, Movimientos, Alertas y el Panel, y exportar a PDF o Excel. No podés cargar ni modificar datos.') +
@@ -5409,7 +5832,8 @@ function arrancar() {
       e.preventDefault(); formCombustible(G.patente);
     }
   });
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizar(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { sincronizar(); buscarVersion(); } });
+  setInterval(buscarVersion, 600000); setInterval(actualizarSiLibre, 15000);
   try { if (!window.__DEMO_UL && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(function () { /* sin instalación: sigue funcionando igual */ }); } catch (e) { /* sin service worker */ }
   aplicarApariencia();
   E.token = leerSesion();
