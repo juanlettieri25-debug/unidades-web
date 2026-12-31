@@ -684,7 +684,7 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 <div id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
 <script>
-window.UL_VERSION = 'd79636e252';
+window.UL_VERSION = 'de381712e8';
 (function () {
 'use strict';
 /* Logo del sistema (preparado a partir de la imagen que pasó el usuario). png: para la pantalla; pdf: para el encabezado de los PDF. */
@@ -1252,7 +1252,7 @@ function escribir(accion, datos) {
 }
 
 function aplicar(d) {
-  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7], tipo: u[8] || '', site: u[9] || '' }; if (u.length > 9) E.conSite = true; };
+  var ponerUnidad = function (u) { E.unidades[u[0]] = { patente: u[0], planta: u[1], servicio: u[2], producto: u[3], km: u[4], chofer: u[5], fechaKm: u[6], estado: u[7], tipo: u[8] || '', site: u[9] || '' }; E.baseTipo = u.length > 8; E.baseSite = u.length > 9; if (!E.baseSite) completarDeEstaPc(E.unidades[u[0]]); };
   if (d.unidades) { E.unidades = {}; d.unidades.forEach(ponerUnidad); }
   // la base manda sólo las unidades que cambiaron desde la última sincronización (uHasta): se suman a las que ya están
   if (d.unidadesCambio) d.unidadesCambio.forEach(ponerUnidad);
@@ -4018,7 +4018,7 @@ function vistaPatentes() {
   var lista = '<section class="tarjeta"><header><h2>Vehículos ' + (E.planta ? 'de ' + esc(E.planta) : 'cargados') + '</h2><span class="tenue num" id="ptCuenta"></span><span class="espacio"></span>' +
     '<input class="entrada" id="ptBuscar" style="width:220px" placeholder="Buscar patente, servicio o chofer" aria-label="Buscar vehículos" value="' + esc(PT.buscar) + '"></header>' +
     (esAdmin() ? '<div class="cuerpo pt-filtros"><div class="chips" id="ptTipos"></div><span class="espacio"></span>' + (E.planta ? '' : '<select class="entrada" id="ptPlantaF" aria-label="Filtrar por planta">' + opciones(E.listas.plantas, PT.planta, 'Todas las plantas') + '</select>') + '<select class="entrada" id="ptSiteF" aria-label="Filtrar por site" hidden></select><button class="btn" type="button" id="ptBajar">Descargar planilla</button><button class="btn primario" type="button" id="ptExcel">Importar tipo y site</button></div>' : '') +
-    '<div class="tabla-cont" id="ptLista"></div></section>';
+    (esAdmin() ? '<div id="ptLocal"></div>' : '') + '<div class="tabla-cont" id="ptLista"></div></section>';
   var nov = esJefe() ? '<details class="tarjeta" id="ptNovedades"' + (E.novedades.some(function (n) { return n.estado !== 'RESUELTA'; }) ? ' open' : '') + '>' +
     '<summary class="resumen-nov"><h2>Novedades de taller</h2><span class="tenue num" id="ptNovCuenta"></span></summary>' + vistaNovedades() + '</details>' : '';
   return '<div class="vista">' + alta + lista + nov + '</div>';
@@ -4058,6 +4058,7 @@ function iniciarPatentes() {
   }
   $('#ptBuscar').oninput = function () { PT.buscar = this.value; pintarListaPatentes(); };
   if ($('#ptTipos')) {   // sólo administrador: filtrar y clasificar por tipo
+    subirDeEstaPc(); pintarAvisoPc();
     $('#ptTipos').onclick = function (e) { var b = e.target.closest('[data-t]'); if (b) { PT.tipo = b.getAttribute('data-t'); pintarListaPatentes(); } };
     if ($('#ptPlantaF')) $('#ptPlantaF').onchange = function () { PT.planta = this.value; pintarListaPatentes(); };
     $('#ptSiteF').onchange = function () { PT.site = this.value; pintarListaPatentes(); };
@@ -4128,7 +4129,7 @@ function pintarListaPatentes() {
     return !q || (qp && u.patente.indexOf(qp) > -1) || sinAcentos([u.servicio, u.chofer, u.estado, u.planta, adm ? u.site : ''].join(' ')).indexOf(q) > -1;
   }).sort(function (a, b) { return a.patente === PT.ultima ? -1 : b.patente === PT.ultima ? 1 : a.patente < b.patente ? -1 : 1; });
   $('#ptCuenta').textContent = q ? l.length + ' de ' + todas.length : todas.length;
-  PT.vistos = l; var max = 60, ver = l.slice(0, max), conSite = adm && E.conSite;
+  PT.vistos = l; var max = 60, ver = l.slice(0, max), conSite = adm;
   cont.innerHTML = ver.length ? '<table class="tabla"><thead><tr><th>Patente</th>' + (adm ? '<th>Tipo</th>' : '') + (conSite ? '<th>Site</th>' : '') + '<th>Planta</th><th>Servicio</th><th>Combustible</th><th class="num">Km</th><th>Chofer habitual</th><th>Estado</th></tr></thead><tbody>' +
     ver.map(function (u) {
       var ab = abiertoDe(u.patente);
@@ -5260,7 +5261,7 @@ var MIN_CARGAS = 3, MIN_KM = 300, LITROS_CAMION = 600, KM_DIA = 1000;   // más 
 function diasDeViaje(r) { return r.fechaLle && r.fechaLle > r.fecha ? Math.round((fechaDe(r.fechaLle) - fechaDe(r.fecha)) / 86400000) + 1 : 1; }
 var ESTADOS_CO = { alto: ['Consumo alto', 'rojo'], bajo: ['Por debajo', 'calle'], ok: ['Normal', 'ok'], sintipo: ['Falta el tipo', 'gris'], sinrango: ['Sin rango', 'gris'], pocos: ['Pocos datos', 'gris'], gnc: ['Usa GNC', 'gris'], sincarga: ['Sin cargas', 'gris'] };
 
-function tiposLista() { return (E.listas.tipos || []); }
+function tiposLista() { return E.listas.tipos && E.listas.tipos.length ? E.listas.tipos : datosDeEstaPc().tipos || TIPOS_FLOTA; }
 function tipoDatos(nombre) { return tiposLista().filter(function (t) { return t[0] === nombre; })[0] || null; }
 function conRango(t) { return !!t && t[2] !== null && t[2] !== ''; }
 function rangoTxt(t) { return conRango(t) ? decimal(Number(t[1])) + ' a ' + decimal(Number(t[2])) : ''; }
@@ -5319,7 +5320,7 @@ function vistaAuditoria() {
     '<label class="campo c3"><span>Planta</span><select id="auPlanta">' + opciones(E.listas.plantas, AU.planta, 'Todas') + '</select></label>' +
     '<label class="campo c2"><span>Tipo de vehículo</span><select id="auTipo">' + selectorTipos(AU.tipo) + '</select></label>' +
     (sitesUsados().length ? '<label class="campo c2"><span>Site</span><select id="auSite">' + selectorSites(AU.site) + '</select></label>' : '') +
-    '<label class="campo c3"><span>Patente</span><input id="auTexto" value="' + esc(AU.texto) + '" placeholder="Buscar"></label></div></div></section><div id="auCuerpo"></div></div>';
+    '<label class="campo c3"><span>Patente</span><input id="auTexto" value="' + esc(AU.texto) + '" placeholder="Buscar"></label></div></div></section><div id="ptLocal"></div><div id="auCuerpo"></div></div>';
 }
 function selectorTipos(v) {
   return '<option value="">Todos</option>' + tiposLista().map(function (t) { return '<option value="' + esc(t[0]) + '"' + (v === t[0] ? ' selected' : '') + '>' + esc(t[0]) + '</option>'; }).join('') + '<option value="-"' + (v === '-' ? ' selected' : '') + '>Sin tipo</option>';
@@ -5353,6 +5354,7 @@ function iniciarAuditoria() {
   };
   $('#auPdf').onclick = function () { exportarAuditoria('pdf'); };
   $('#auExcel').onclick = function () { exportarAuditoria('xlsx'); };
+  subirDeEstaPc(); pintarAvisoPc();
   traerAuditoria();
 }
 function abrirPorId(id) { llamar('tickets', { movimiento: id }).then(function (d) { abrirRegistro(d.registro); }, function (err) { avisar('No se pudo abrir el registro: ' + err.message, 'error'); }); }
@@ -5451,7 +5453,7 @@ function editarRangos() {
   }).join(''), function () {
     var l = tiposLista().map(function (t, i) { return [t[0], leerNumero($('#rtA' + i).value), leerNumero($('#rtB' + i).value)]; });
     if (l.some(function (x) { return (x[1] === '') !== (x[2] === '') || (x[2] !== '' && x[2] <= x[1]); })) { $('#fMsg').textContent = 'En cada tipo, "hasta" tiene que ser mayor que "desde" (o dejar los dos vacíos).'; return null; }
-    return escribir('guardarTipos', { tipos: l }).then(function (r) { E.listas.tipos = l; pintarAuditoria(); return r; });
+    return guardarRangos(l).then(function (r) { pintarAuditoria(); return r; });
   });
 }
 /** Tipo del sistema a partir de las celdas de un renglón (marca, modelo, tipo…). '' si no se reconoce.
@@ -5616,7 +5618,7 @@ function leerPlanillaVehiculos(filas) {
     if (tipo === 'CAMIONETA' && unidad(pat).tipo === 'HIACE') { tipo = ''; r.hiace++; crudo = []; }   // ya sabíamos que es Hiace: "Camioneta" es menos preciso
     var site = r.conSite ? limpiarSite(cel[h.site]) : '', it = {};
     if (tipo) it.tipo = tipo; else if (crudo.join('') && (!h || h.tipo > -1)) r.sinTipo.push(pat);
-    if (site && E.conSite) it.site = site;
+    if (site) it.site = site;
     if (it.tipo || it.site) r.items[pat] = it; else if (!crudo.join('') && !site) r.vacios++;
   });
   return r;
@@ -5627,7 +5629,6 @@ function cambiosDePlanilla(r) {
 
 /* ---------- pantalla ---------- */
 function importarVehiculos() {
-  if (!tiposLista().length) return avisar('Falta aplicar el cambio en la base de datos: pegá en Supabase el archivo "Vehiculos por tipo y site".', 'error');
   var m = abrirModal('<header><h2>Importar tipo y site de los vehículos</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
     '<p style="margin-top:0">La planilla tiene que tener una columna <b>Patente</b> y, según lo que quieras cargar, <b>Tipo</b>, <b>Site</b> o las dos. Las celdas vacías no borran nada.</p>' +
     '<div class="im-archivo"><label class="btn primario" for="imArch">Elegir archivo de Excel</label><input type="file" id="imArch" accept=".xlsx,.csv,.txt,.xls" class="im-oculto"><span class="tenue" id="imNombre">o pegá abajo lo copiado desde Excel</span></div>' +
@@ -5649,8 +5650,7 @@ function importarVehiculos() {
     if (leido.sinTipo.length) L.push('<b>' + leido.sinTipo.length + ' sin un tipo reconocible</b> (el tipo no se toca): ' + corta(leido.sinTipo) + '.');
     if (leido.vacios) L.push(leido.vacios + ' sin datos para cargar.');
     if (leido.noFigura.length) L.push(leido.noFigura.length + ' del Excel no están en el sistema (no se agregan)' + (leido.noFigura.length <= 12 ? ': ' + corta(leido.noFigura) : '') + '.');
-    if (leido.conSite && !E.conSite) L.push('<b>El site todavía no se puede guardar:</b> falta aplicar el cambio en la base de datos.');
-    else if (!leido.conSite) L.push('No trae site. Para cargarlo, agregale a la planilla una columna con el título "Site".');
+    if (!leido.conSite) L.push('No trae site. Para cargarlo, agregale a la planilla una columna con el título "Site".');
     res.innerHTML = L.join('<br>');
     var va = function (antes, nuevo) { return nuevo && nuevo !== antes ? (antes ? '<s class="tenue">' + esc(antes) + '</s> ' : '') + '<b>' + esc(nuevo) + '</b>' : esc(antes || '—'); };
     prev.innerHTML = cambian.length ? '<table class="tabla justa"><thead><tr><th>Patente</th><th>Tipo</th><th>Site</th></tr></thead><tbody>' + cambian.slice(0, 200).map(function (p) { var u = unidad(p), it = leido.items[p]; return '<tr><td>' + patHtml(p) + '</td><td>' + va(u.tipo, it.tipo) + '</td><td>' + va(u.site, it.site) + '</td></tr>'; }).join('') + '</tbody></table>' + (cambian.length > 200 ? '<div class="nota">y ' + (cambian.length - 200) + ' más.</div>' : '') : '';
@@ -5666,14 +5666,62 @@ function importarVehiculos() {
     guardarTiposDe(l).then(function (r) { cerrarModal(); avisar(r.cambiadas + (r.cambiadas === 1 ? ' vehículo actualizado.' : ' vehículos actualizados.')); }, function (err) { ok.disabled = false; res.innerHTML = '<span class="error-txt">No se guardó: ' + esc(err.message) + '</span>'; });
   };
 }
+/* ---------- guardar ----------
+ * Si la base ya tiene las columnas de tipo y site, se guarda ahí. Mientras no las tenga, queda en esta computadora (se avisa en pantalla)
+ * y el día que la base las tenga se sube solo, sin pisar lo que ya esté cargado. */
+var TIPOS_FLOTA = [['UTILITARIO', 8, 12], ['HIACE', 8, 12], ['CAMIONETA', null, null], ['CHASIS', 10, 17], ['TRACTOR', 19, 35], ['AUTO', 8, 12], ['MOTO', null, null]];
+var PC = null, SUBIENDO_PC = false;
+function datosDeEstaPc() {
+  if (!PC) { try { PC = JSON.parse(leerLocal('vehiculos') || '{}') || {}; } catch (e) { PC = {}; } if (!PC.u) PC.u = {}; }
+  return PC;
+}
+function guardarEnEstaPc() {
+  try { localStorage.setItem('ul.vehiculos', JSON.stringify(PC)); return Promise.resolve(); }
+  catch (e) { PC = null; return Promise.reject(new Error('este navegador no deja guardar datos. Probá en una ventana normal, no en modo incógnito.')); }
+}
+function completarDeEstaPc(u) {
+  var x = datosDeEstaPc().u[u.patente]; if (!x) return;
+  if (!E.baseTipo && x.tipo) u.tipo = x.tipo;
+  if (!E.baseSite && x.site) u.site = x.site;
+}
+function pintarAvisoPc() {
+  var el = $('#ptLocal'); if (!el) return;
+  el.innerHTML = E.baseTipo && E.baseSite ? '' : '<div class="tira au-tira"><span><b>El tipo y el site se guardan sólo en esta computadora.</b> Para verlos en otra: "Descargar planilla" en Vehículos y la importás allá.</span></div>';
+}
 /** Guarda tipo y/o site. items: [{patente, tipo?, site?}]; lo que no viene no se toca. */
 function guardarTiposDe(items) {
-  return escribir('clasificarUnidades', { items: items }).then(function (r) {
+  var base = [], pc = datosDeEstaPc(), hayPc = false;
+  items.forEach(function (x) {
+    var b = { patente: x.patente }, l = pc.u[x.patente] || {}, va = false;
+    [['tipo', E.baseTipo], ['site', E.baseSite]].forEach(function (k) {
+      if (!(k[0] in x)) return;
+      if (k[1]) { b[k[0]] = x[k[0]]; va = true; } else { hayPc = true; if (x[k[0]]) l[k[0]] = x[k[0]]; else delete l[k[0]]; }
+    });
+    if (va) base.push(b);
+    if (l.tipo || l.site) pc.u[x.patente] = l; else delete pc.u[x.patente];
+  });
+  return (base.length ? escribir('clasificarUnidades', { items: base }) : Promise.resolve({ cambiadas: items.length })).then(function (r) {
+    return (hayPc ? guardarEnEstaPc() : Promise.resolve()).then(function () { return { cambiadas: hayPc ? items.length : r.cambiadas }; });
+  }).then(function (r) {
     items.forEach(function (x) { var u = unidad(x.patente); if (!u) return; if ('tipo' in x) u.tipo = x.tipo; if ('site' in x) u.site = x.site; });
     if (E.vista === 'auditoria') { if (sitesUsados().length && !$('#auSite')) irA('auditoria'); else { if ($('#auSite')) $('#auSite').innerHTML = selectorSites(AU.site); pintarAuditoria(); } }
     if (E.vista === 'vehiculos') pintarListaPatentes();
     return r;
   });
+}
+function guardarRangos(l) {
+  if (E.listas.tipos && E.listas.tipos.length) return escribir('guardarTipos', { tipos: l }).then(function (r) { E.listas.tipos = l; return r; });
+  datosDeEstaPc().tipos = l; return guardarEnEstaPc();
+}
+/** La base ya tiene las columnas: sube lo que había quedado en esta computadora, sólo donde la base está vacía. */
+function subirDeEstaPc() {
+  var pc = datosDeEstaPc(), ps = Object.keys(pc.u);
+  if (!esAdmin() || !E.baseTipo || !E.baseSite || SUBIENDO_PC || (!ps.length && !pc.tipos)) return;
+  var items = []; ps.forEach(function (p) { var u = unidad(p), x = { patente: p }; if (!u) return; if (pc.u[p].tipo && !u.tipo) x.tipo = pc.u[p].tipo; if (pc.u[p].site && !u.site) x.site = pc.u[p].site; if (x.tipo || x.site) items.push(x); });
+  SUBIENDO_PC = true;
+  (items.length ? guardarTiposDe(items) : Promise.resolve({ cambiadas: 0 })).then(function (r) {
+    return (pc.tipos ? guardarRangos(pc.tipos) : Promise.resolve()).then(function () { PC = { u: {} }; return guardarEnEstaPc(); }).then(function () { SUBIENDO_PC = false; if (r.cambiadas) avisar('Los tipos y sites de esta computadora ya quedaron en la base (' + r.cambiadas + ').'); });
+  }).catch(function () { SUBIENDO_PC = false; });      // sin conexión: queda guardado acá y se vuelve a intentar al entrar
 }
 function guardarSiteEscrito(inp) {
   var p = inp.getAttribute('data-site-de'), u = unidad(p), antes = u.site || '', nuevo = limpiarSite(inp.value);
