@@ -605,7 +605,7 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 .pt-filtros { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pt-filtros select { width: 180px; }
 .pt-tipo { min-width: 130px; padding: 4px 6px; }
-.pt-site { width: 150px; padding: 4px 8px; text-transform: uppercase; }
+.pt-site { width: 190px; padding: 4px 6px; }
 .im-archivo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
 .im-archivo label { cursor: pointer; }
 .im-oculto { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -684,7 +684,7 @@ button.chip-barra:hover, .chip-usuario:hover, .chip-planta:hover { background: r
 <div id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
 <script>
-window.UL_VERSION = 'de381712e8';
+window.UL_VERSION = '9e77204b55';
 (function () {
 'use strict';
 /* Logo del sistema (preparado a partir de la imagen que pasó el usuario). png: para la pantalla; pdf: para el encabezado de los PDF. */
@@ -4064,7 +4064,7 @@ function iniciarPatentes() {
     $('#ptSiteF').onchange = function () { PT.site = this.value; pintarListaPatentes(); };
     $('#ptExcel').onclick = importarVehiculos; $('#ptBajar').onclick = bajarPlanillaVehiculos;
     $('#ptLista').onchange = function (e) {
-      var st = e.target.closest('input[data-site-de]'); if (st) return guardarSiteEscrito(st);
+      var st = e.target.closest('select[data-site-de]'); if (st) return guardarSiteEscrito(st);
       var s = e.target.closest('select[data-tipo-de]'); if (!s) return;
       var p = s.getAttribute('data-tipo-de'), antes = unidad(p).tipo || ''; s.disabled = true;
       guardarTiposDe([{ patente: p, tipo: s.value }]).then(function () { avisar(p + ': ' + (unidad(p).tipo || 'sin tipo') + '.'); }, function (err) { s.disabled = false; s.value = antes; avisar('No se pudo cambiar el tipo: ' + err.message, 'error'); });
@@ -4116,7 +4116,7 @@ function pintarListaPatentes() {
   var todas = Object.keys(E.unidades).map(function (k) { return E.unidades[k]; }).filter(function (u) { return !E.planta || u.planta === E.planta; });
   var adm = esAdmin() && !!$('#ptTipos');
   if (adm) {
-    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ptLista select, #ptLista input')) return;   // eligiendo un tipo o escribiendo un site: no se redibuja
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ptLista select')) return;   // eligiendo un tipo o un site: no se redibuja
     if (PT.planta && !E.planta) todas = todas.filter(function (u) { return u.planta === PT.planta; });
     var n = {}; todas.forEach(function (u) { var k = u.tipo || '-'; n[k] = (n[k] || 0) + 1; });
     $('#ptTipos').innerHTML = [['', 'Todos', todas.length]].concat(tiposLista().map(function (t) { return [t[0], t[0], n[t[0]] || 0]; }), [['-', 'Sin tipo', n['-'] || 0]]).map(function (x) { return '<button type="button" class="chip" data-t="' + esc(x[0]) + '" aria-pressed="' + (PT.tipo === x[0]) + '">' + esc(x[1]) + ' <b>' + x[2] + '</b></button>'; }).join('');
@@ -4134,9 +4134,9 @@ function pintarListaPatentes() {
     ver.map(function (u) {
       var ab = abiertoDe(u.patente);
       var est = ab ? '<span class="pill calle">En la calle</span>' : u.estado && u.estado !== 'ACTIVA' ? '<span class="pill rojo">' + esc(u.estado) + '</span>' : '<span class="pill ok">En planta</span>';
-      return '<tr' + (u.patente === PT.ultima ? ' class="de-otro"' : '') + '><td>' + patHtml(u.patente) + '</td>' + (adm ? '<td><select class="entrada pt-tipo" data-tipo-de="' + esc(u.patente) + '" aria-label="Tipo de ' + esc(u.patente) + '">' + opciones(tiposLista().map(function (t) { return t[0]; }), u.tipo, '— sin tipo —') + '</select></td>' : '') + (conSite ? '<td><input class="entrada pt-site" list="ptSites" maxlength="60" autocomplete="off" data-site-de="' + esc(u.patente) + '" value="' + esc(u.site) + '" placeholder="—" aria-label="Site de ' + esc(u.patente) + '"></td>' : '') + '<td>' + esc(u.planta || '—') + '</td><td>' + esc(u.servicio || '—') + '</td><td>' + esc(u.producto || '—') + '</td>' +
+      return '<tr' + (u.patente === PT.ultima ? ' class="de-otro"' : '') + '><td>' + patHtml(u.patente) + '</td>' + (adm ? '<td><select class="entrada pt-tipo" data-tipo-de="' + esc(u.patente) + '" aria-label="Tipo de ' + esc(u.patente) + '">' + opciones(tiposLista().map(function (t) { return t[0]; }), u.tipo, '— sin tipo —') + '</select></td>' : '') + (conSite ? '<td><select class="entrada pt-site" data-site-de="' + esc(u.patente) + '" aria-label="Site de ' + esc(u.patente) + '">' + opcionesSite(u.site) + '</select></td>' : '') + '<td>' + esc(u.planta || '—') + '</td><td>' + esc(u.servicio || '—') + '</td><td>' + esc(u.producto || '—') + '</td>' +
         '<td class="num">' + (u.km === '' || u.km === null || u.km === undefined ? '—' : esc(Number(u.km).toLocaleString('es-AR'))) + '</td><td>' + esc(u.chofer || '—') + '</td><td>' + est + '</td></tr>';
-    }).join('') + '</tbody></table>' + (conSite ? '<datalist id="ptSites">' + sitesUsados().map(function (s) { return '<option value="' + esc(s) + '">'; }).join('') + '</datalist>' : '') + (l.length > max ? '<div class="cuerpo nota">Se muestran ' + max + ' de ' + l.length + '. Escribí parte de la patente para encontrarla.</div>' : '')
+    }).join('') + '</tbody></table>' + (l.length > max ? '<div class="cuerpo nota">Se muestran ' + max + ' de ' + l.length + '. Escribí parte de la patente para encontrarla.</div>' : '')
     : '<div class="vacio-grande">' + (q ? 'Ninguna patente coincide con "' + esc(PT.buscar) + '".' + (qp.length >= 6 && puedeCargar() ? ' Si no está, agregala arriba.' : '') : 'No hay vehículos cargados.') + '</div>';
 }
 
@@ -5261,7 +5261,7 @@ var MIN_CARGAS = 3, MIN_KM = 300, LITROS_CAMION = 600, KM_DIA = 1000;   // más 
 function diasDeViaje(r) { return r.fechaLle && r.fechaLle > r.fecha ? Math.round((fechaDe(r.fechaLle) - fechaDe(r.fecha)) / 86400000) + 1 : 1; }
 var ESTADOS_CO = { alto: ['Consumo alto', 'rojo'], bajo: ['Por debajo', 'calle'], ok: ['Normal', 'ok'], sintipo: ['Falta el tipo', 'gris'], sinrango: ['Sin rango', 'gris'], pocos: ['Pocos datos', 'gris'], gnc: ['Usa GNC', 'gris'], sincarga: ['Sin cargas', 'gris'] };
 
-function tiposLista() { return E.listas.tipos && E.listas.tipos.length ? E.listas.tipos : datosDeEstaPc().tipos || TIPOS_FLOTA; }
+function tiposLista() { return E.listas.tipos && E.listas.tipos.length ? E.listas.tipos : tiposDeEstaPc(); }
 function tipoDatos(nombre) { return tiposLista().filter(function (t) { return t[0] === nombre; })[0] || null; }
 function conRango(t) { return !!t && t[2] !== null && t[2] !== ''; }
 function rangoTxt(t) { return conRango(t) ? decimal(Number(t[1])) + ' a ' + decimal(Number(t[2])) : ''; }
@@ -5437,7 +5437,7 @@ function htmlActividad() {
 function abrirConsumo(p) {
   var u = datosAuditoria().unidades.filter(function (x) { return x.patente === p; })[0]; if (!u) return;
   var t = tipoDatos(u.tipo);
-  var m = abrirModal('<header>' + patHtml(p, 'grande') + pillConsumo(u.estado) + '<h2 class="tenue" style="font-weight:500">' + esc([u.tipo || 'Sin tipo', u.site && 'Site ' + u.site, u.planta].filter(Boolean).join(' · ')) + '</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
+  var m = abrirModal('<header>' + patHtml(p, 'grande') + pillConsumo(u.estado) + '<h2 class="tenue" style="font-weight:500">' + esc([u.tipo || 'Sin tipo', u.site, u.planta].filter(Boolean).join(' · ')) + '</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
     '<div class="au-cuenta">' + (u.gnc ? 'Cargó GNC en el período: no se promedia.' : u.consumo === null ? 'No tiene cargas de combustible con km en el período.' :
       '<span>(' + decimal(Math.round(u.litros * 100) / 100) + ' litros ÷ ' + entero(u.km) + ' km) × 100 =</span> <b class="num">' + uno(u.consumo) + ' litros cada 100 km</b>' + (conRango(t) ? ' <span class="tenue">normal ' + rangoTxt(t) + (u.exceso > 0 ? ' · unos ' + entero(Math.round(u.exceso)) + ' litros de más en el período' : '') + '</span>' : '')) + '</div>' +
     '<div class="tabla-cont" style="max-height:50vh;overflow:auto"><table class="tabla justa"><thead><tr><th>Fecha</th><th>Chofer</th><th class="der">Km inicial</th><th class="der">Km final</th><th class="der">Km</th><th class="der">Litros</th><th>Producto</th><th>Entra en la cuenta</th></tr></thead><tbody>' + u.detalle.map(function (x) {
@@ -5462,14 +5462,14 @@ function reconocerTipo(celdas) {
   var l = celdas.map(function (c) { return sinAcentos(c).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }).filter(Boolean);
   if (tipoDatos('HIACE') && l.some(function (c) { return /\b(hi ?ace|giace|jiace|yace)\b/.test(c); })) return 'HIACE';
   var ex = tiposLista().filter(function (x) { var n = sinAcentos(x[0]); return l.some(function (c) { return c === n || c === n + 's' || c === n + 'es'; }); })[0]; if (ex) return ex[0];
-  var pistas = [['TRACTOR', /^(semi|semis|semi tractor|camion tractor)$/], ['CHASIS', /^(chassis|chasi|chasises)$/], ['UTILITARIO', /^(utilit\w*|unidad(es)? chicas?|livianas?|liviano)$/]];
+  var pistas = [['TRACTOR', /^(semi tractor|semitractor|camion tractor)$/], ['CHASIS', /^(chassis|chasi|chasises)$/], ['UTILITARIO', /^(utilit\w*|unidad(es)? chicas?|livianas?|liviano)$/]];
   var hit = pistas.filter(function (p) { return tipoDatos(p[0]) && l.some(function (c) { return p[1].test(c); }); })[0];
   return hit ? hit[0] : '';
 }
 /* ---------- exportar ---------- */
 function exportarAuditoria(ext) {
   if (AU.cargando || AU.error) return avisar('Esperá a que termine de calcular.');
-  var r2 = function (n) { return Math.round(n * 100) / 100; }, filtros = [AU.planta || 'Todas las plantas', AU.tipo === '-' ? 'Sin tipo' : AU.tipo, AU.site === '-' ? 'Sin site' : AU.site && 'Site ' + AU.site].filter(Boolean).join(' · ');
+  var r2 = function (n) { return Math.round(n * 100) / 100; }, filtros = [AU.planta || 'Todas las plantas', AU.tipo === '-' ? 'Sin tipo' : AU.tipo, AU.site === '-' ? 'Sin site' : AU.site].filter(Boolean).join(' · ');
   if (AU.pestana === 'actividad') {
     var a = actividadUsuarios(); if (!a.length) return avisar('No hay actividad para exportar.');
     var ta = ['Usuario', 'Rol', 'Salidas', 'Llegadas', 'Combustible', 'Correcciones', 'Anulaciones', 'Otras', 'Ingresos fallidos', 'Última acción'];
@@ -5482,7 +5482,7 @@ function exportarAuditoria(ext) {
     if (!l.length) return avisar('No hay vehículos para exportar.');
     var viajes = []; l.forEach(function (u) { u.detalle.forEach(function (x) { viajes.push([u.patente, u.tipo, XL.fecha(x.r.fecha), x.r.chofer, x.r.kmIni, x.r.kmFin, x.km, x.litros || '', x.r.producto, u.gnc ? 'No: usa GNC' : x.motivo ? 'No: ' + x.motivo : 'Sí']); }); });
     return bajar(nombreArchivo('Auditoria de consumo', AU.desde, AU.hasta, ext), armarLibro([
-      { nombre: 'Consumo', titulos: ['Patente', 'Tipo', 'Site', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal desde', 'Normal hasta', 'Estado', 'Viajes sin usar', 'Importe'], anchos: [12, 14, 16, 16, 9, 11, 9, 12, 18, 13, 13, 16, 14, 16],
+      { nombre: 'Consumo', titulos: ['Patente', 'Tipo', 'Site', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal desde', 'Normal hasta', 'Estado', 'Viajes sin usar', 'Importe'], anchos: [12, 14, 34, 16, 9, 11, 9, 12, 18, 13, 13, 16, 14, 16],
         filas: l.map(function (u) { var t = tipoDatos(u.tipo); return [u.patente, u.tipo, u.site, u.planta, u.viajes, u.km, u.cargas, r2(u.litros), u.consumo === null ? '' : r2(u.consumo), conRango(t) ? Number(t[1]) : '', conRango(t) ? Number(t[2]) : '', ESTADOS_CO[u.estado][0], u.fuera || '', XL.num(r2(u.importe), 5)]; }) },
       { nombre: 'Viajes', titulos: ['Patente', 'Tipo', 'Fecha', 'Chofer', 'Km inicial', 'Km final', 'Km', 'Litros', 'Producto', 'Entra en la cuenta'], anchos: [12, 14, 12, 30, 11, 11, 9, 10, 12, 44], filas: viajes },
       { nombre: 'A revisar', titulos: ['Fecha', 'Patente', 'Planta', 'Qué pasa', 'Km inicial', 'Km final', 'Litros', 'Importe', 'Chofer'], anchos: [12, 12, 16, 50, 11, 11, 10, 16, 30],
@@ -5495,7 +5495,7 @@ function exportarAuditoria(ext) {
   if (!l.length) return avisar('No hay vehículos para exportar.');
   var cs = sitesUsados().length > 0, mas = function (a, x) { return cs ? a.slice(0, 2).concat([x], a.slice(2)) : a; };   // la columna Site sale sólo si se usa
   pdfAuditoria('Consumo por vehículo', filtros, cs ? [62, 72, 90, 88, 44, 58, 46, 62, 94, 70, 100] : [70, 84, 100, 56, 70, 56, 76, 100, 74, 100], mas(['Patente', 'Tipo', 'Planta', 'Viajes', 'Km', 'Cargas', 'Litros', 'Litros cada 100 km', 'Normal', 'Estado'], 'Site'), l.map(function (u) {
-    return mas([u.patente, u.tipo || 'Sin tipo', u.planta, String(u.viajes), entero(u.km), String(u.cargas), decimal(r2(u.litros)), u.consumo === null ? '—' : uno(u.consumo), rangoTxt(tipoDatos(u.tipo)) || '—', ESTADOS_CO[u.estado][0]], u.site || '—');
+    return mas([u.patente, u.tipo || 'Sin tipo', u.planta, String(u.viajes), entero(u.km), String(u.cargas), decimal(r2(u.litros)), u.consumo === null ? '—' : uno(u.consumo), rangoTxt(tipoDatos(u.tipo)) || '—', ESTADOS_CO[u.estado][0]], siteCorto(u.site) || '—');
   }), cs ? [4, 5, 6, 7, 8] : [3, 4, 5, 6, 7]);
 }
 function pdfAuditoria(titulo, filtros, anchos, titulos, filas, derecha) {
@@ -5511,16 +5511,37 @@ function pdfAuditoria(titulo, filtros, anchos, titulos, filas, derecha) {
  *   - Sólo completa vehículos que ya están en el sistema: no agrega ni borra ninguno.
  *   - Una celda vacía no borra lo que ya estaba cargado.
  *   - El site es informativo y aparte de la planta: seguridad no lo ve ni le cambia nada. */
+
+/** Los sites de la plataforma, con el nombre y el orden que tienen ahí. Uno que no esté en la lista igual se puede importar: se suma a las opciones. */
+var SITES = ['(SBU1) Lanus - AMBA', '(SBU2) Hurlingham - AMBA', '(SBU3) Munro - AMBA', '(SCF2) CABA - AMBA', '(SLA1) La Plata - AMBA', '(SMQ1) Mar del Plata - Buenos Aires',
+  '(SRO1) Rosario - Santa Fe', '(SVE1) Villa Mercedes - San Luis', '(SCO1) Cordoba', '(SRE1) Resistencia - Chaco', '(SPS1) Posadas - Misiones', 'SBH1', 'SBU4', 'SCF3', 'SRU1', 'First Mile Site',
+  '(SRU2) San Luis', '(SLU1) San Luis', 'Santa Rosa, La Pampa', '(SRSC1) Munro - AMBA', '(SCO2) Cordoba', '(SBU9) Avellaneda - AMBA', '(SBU10) Hurlingham - AMBA', '(SBU5) Pacheco - AMBA',
+  '(SBU6) La Tablada - AMBA', '(SBU11) Hurlingham - AMBA'];
+function normSite(s) { return sinAcentos(s).replace(/[^a-z0-9ñ]+/g, ' ').trim(); }
+function codigoSite(s) { var m = /^\(([A-Z]+\d+)\)|^([A-Z]+\d+)$/.exec(s); return m ? (m[1] || m[2]).toLowerCase() : ''; }
+function lugarSite(s) { return normSite(s.replace(/^\([^)]*\)\s*/, '').split(/ - |,/)[0]); }
+/** El nombre de la lista a partir de lo escrito: el nombre entero, sólo el código ("sbu1") o sólo el lugar si no se repite ("Lanús"). Si no está, queda como vino. */
+function reconocerSite(v) {
+  var s = limpiarSite(v), n = normSite(s); if (!s) return '';
+  var ex = SITES.filter(function (x) { return normSite(x) === n; }); if (ex.length) return ex[0];
+  var palabras = n.split(' '), cod = SITES.filter(function (x) { var c = codigoSite(x); return c && palabras.indexOf(c) > -1; }); if (cod.length) return cod.length === 1 ? cod[0] : s;
+  if (/\d/.test(n)) return s;                                   // trae un código que no está en la lista: no se adivina
+  var lug = SITES.filter(function (x) { return lugarSite(x) === lugarSite(s); }); return lug.length === 1 ? lug[0] : s;
+}
+function ordenSite(s) { var i = SITES.indexOf(s); return i < 0 ? SITES.length : i; }
 function sitesUsados() {
   var s = {}; Object.keys(E.unidades).forEach(function (p) { if (E.unidades[p].site) s[E.unidades[p].site] = 1; });
-  return Object.keys(s).sort();
+  return Object.keys(s).sort(function (a, b) { return ordenSite(a) - ordenSite(b) || (a < b ? -1 : 1); });
 }
+/** Opciones para elegir el site de un vehículo: la lista completa más los que ya se usan y no están en ella. */
+function opcionesSite(v) { return opciones(SITES.concat(sitesUsados().filter(function (s) { return SITES.indexOf(s) < 0; })), v, '— sin site —'); }
 function selectorSites(v) {
   return '<option value="">Todos los sites</option>' + sitesUsados().map(function (s) { return '<option value="' + esc(s) + '"' + (v === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '<option value="-"' + (v === '-' ? ' selected' : '') + '>Sin site</option>';
 }
+function siteCorto(s) { return String(s || '').replace(/^\((\w+)\)\s*/, '$1 ').replace(/ - .*$/, ''); }
 function limpiarSite(v) {
-  var s = String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().toUpperCase().substr(0, 60);
-  return /^([-—.]+|0|#?N\/?[AD]|SIN SITE|#REF!|#¿?NOMBRE\??)$/.test(s) ? '' : s;             // lo que deja un BUSCARV que no encontró
+  var s = String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().substr(0, 60);
+  return /^([-—.]+|0|#?N\/?[AD]|SIN SITE|#REF!|#¿?NOMBRE\??)$/i.test(s) ? '' : s;             // lo que deja un BUSCARV que no encontró
 }
 
 /* ---------- leer el archivo ---------- */
@@ -5598,7 +5619,6 @@ function titulosPlanilla(filas) {
 /** De las filas saca { items: {patente: {tipo?, site?}}, … }. Con títulos usa sus columnas; sin títulos busca la patente y el tipo en cada renglón. */
 function leerPlanillaVehiculos(filas) {
   var r = { items: {}, sinTipo: [], noFigura: [], vacios: 0, renglones: 0, conTitulos: false, conSite: false, hiace: 0 }, h = titulosPlanilla(filas);
-  var hayTractor = filas.some(function (f) { return f.some(function (c) { return /^tractor(es)?$/.test(sinAcentos(c).trim()); }); });
   r.conTitulos = !!h; r.conSite = !!h && h.site > -1;
   filas.forEach(function (f, i) {
     if (h && i <= h.fila) return;
@@ -5612,11 +5632,10 @@ function leerPlanillaVehiculos(filas) {
     r.renglones++;
     if (!unidad(pat)) { r.noFigura.push(pat); return; }
     var otras = cel.filter(function (c, k) { return h ? k !== h.pat && k !== h.site : leerPatente(c) !== pat; }), crudo = h && h.tipo > -1 ? [cel[h.tipo] || ''] : otras;
-    // si la planilla distingue "Tractor" de "Semi", el semi es el acoplado: no tiene motor ni consumo
-    var tipo = hayTractor && crudo.some(function (c) { return /^semis?$/.test(sinAcentos(c)); }) ? '' : reconocerTipo(crudo);
+    var tipo = reconocerTipo(crudo);
     if (tipo !== 'HIACE' && reconocerTipo(otras) === 'HIACE') tipo = 'HIACE';                    // en Flota las Hiace figuran como Camioneta: se ven por el modelo
     if (tipo === 'CAMIONETA' && unidad(pat).tipo === 'HIACE') { tipo = ''; r.hiace++; crudo = []; }   // ya sabíamos que es Hiace: "Camioneta" es menos preciso
-    var site = r.conSite ? limpiarSite(cel[h.site]) : '', it = {};
+    var site = r.conSite ? reconocerSite(cel[h.site]) : '', it = {};
     if (tipo) it.tipo = tipo; else if (crudo.join('') && (!h || h.tipo > -1)) r.sinTipo.push(pat);
     if (site) it.site = site;
     if (it.tipo || it.site) r.items[pat] = it; else if (!crudo.join('') && !site) r.vacios++;
@@ -5630,9 +5649,9 @@ function cambiosDePlanilla(r) {
 /* ---------- pantalla ---------- */
 function importarVehiculos() {
   var m = abrirModal('<header><h2>Importar tipo y site de los vehículos</h2><button class="x" data-cerrar aria-label="Cerrar">×</button></header><div class="cuerpo">' +
-    '<p style="margin-top:0">La planilla tiene que tener una columna <b>Patente</b> y, según lo que quieras cargar, <b>Tipo</b>, <b>Site</b> o las dos. Las celdas vacías no borran nada.</p>' +
+    '<p style="margin-top:0">La planilla tiene que tener una columna <b>Patente</b> y, según lo que quieras cargar, <b>Tipo</b>, <b>Site</b> o las dos. En Site alcanza con el código (por ejemplo SBU1). Las celdas vacías no borran nada.</p>' +
     '<div class="im-archivo"><label class="btn primario" for="imArch">Elegir archivo de Excel</label><input type="file" id="imArch" accept=".xlsx,.csv,.txt,.xls" class="im-oculto"><span class="tenue" id="imNombre">o pegá abajo lo copiado desde Excel</span></div>' +
-    '<label class="campo"><span>Pegar desde Excel</span><textarea id="clTxt" rows="5" class="mono" placeholder="Patente&#9;Tipo&#9;Site&#10;AB123CD&#9;Utilitario&#9;Site 1"></textarea></label>' +
+    '<label class="campo"><span>Pegar desde Excel</span><textarea id="clTxt" rows="5" class="mono" placeholder="Patente&#9;Tipo&#9;Site&#10;AB123CD&#9;Utilitario&#9;SBU1"></textarea></label>' +
     '<div id="clRes" class="nota" role="status">Todavía no hay nada cargado.</div><div id="imPrev" class="tabla-cont im-prev"></div></div>' +
     '<footer><span class="nota">Tipos: ' + tiposLista().map(function (t) { return esc(t[0]); }).join(', ') + '</span><span class="espacio"></span><button class="btn" type="button" data-cerrar>Cancelar</button><button class="btn primario" type="button" id="clOk" disabled>Importar</button></footer>', 'ancha');
   var leido = null, cambian = [], ok = $('#clOk', m), res = $('#clRes', m), prev = $('#imPrev', m), corta = function (l) { return l.slice(0, 12).map(esc).join(', ') + (l.length > 12 ? ' y ' + (l.length - 12) + ' más' : ''); };
@@ -5648,6 +5667,8 @@ function importarVehiculos() {
     if (pisa) L.push('<b>' + pisa + (pisa === 1 ? ' reemplaza' : ' reemplazan') + '</b> un dato que ya estaba cargado.');
     if (leido.hiace) L.push(leido.hiace + ' figuran como Camioneta pero ya están como HIACE: se dejan así.');
     if (leido.sinTipo.length) L.push('<b>' + leido.sinTipo.length + ' sin un tipo reconocible</b> (el tipo no se toca): ' + corta(leido.sinTipo) + '.');
+    var fuera = ps.map(function (p) { return leido.items[p].site; }).filter(function (x, i, l) { return x && SITES.indexOf(x) < 0 && l.indexOf(x) === i; });
+    if (fuera.length) L.push('<b>' + fuera.length + (fuera.length === 1 ? ' site no está' : ' sites no están') + ' en la lista</b> y se carga' + (fuera.length === 1 ? '' : 'n') + ' como viene' + (fuera.length === 1 ? '' : 'n') + ' (revisá que no sea un error): ' + corta(fuera) + '.');
     if (leido.vacios) L.push(leido.vacios + ' sin datos para cargar.');
     if (leido.noFigura.length) L.push(leido.noFigura.length + ' del Excel no están en el sistema (no se agregan)' + (leido.noFigura.length <= 12 ? ': ' + corta(leido.noFigura) : '') + '.');
     if (!leido.conSite) L.push('No trae site. Para cargarlo, agregale a la planilla una columna con el título "Site".');
@@ -5669,11 +5690,17 @@ function importarVehiculos() {
 /* ---------- guardar ----------
  * Si la base ya tiene las columnas de tipo y site, se guarda ahí. Mientras no las tenga, queda en esta computadora (se avisa en pantalla)
  * y el día que la base las tenga se sube solo, sin pisar lo que ya esté cargado. */
-var TIPOS_FLOTA = [['UTILITARIO', 8, 12], ['HIACE', 8, 12], ['CAMIONETA', null, null], ['CHASIS', 10, 17], ['TRACTOR', 19, 35], ['AUTO', 8, 12], ['MOTO', null, null]];
+// los mismos tipos y el mismo orden que la plataforma de Flota, más HIACE, que tiene su propio rango
+var TIPOS_FLOTA = [['BALANCIN', null, null], ['SEMI', null, null], ['CHASIS', 10, 17], ['TRACTOR', 19, 35], ['CAMIONETA', null, null], ['HIACE', 8, 12], ['UTILITARIO', 8, 12], ['AUTO', 8, 12], ['MOTO', null, null], ['BICICLETA', null, null]];
 var PC = null, SUBIENDO_PC = false;
 function datosDeEstaPc() {
   if (!PC) { try { PC = JSON.parse(leerLocal('vehiculos') || '{}') || {}; } catch (e) { PC = {}; } if (!PC.u) PC.u = {}; }
   return PC;
+}
+/** Los tipos de Flota con los rangos que se hayan cambiado en esta computadora. */
+function tiposDeEstaPc() {
+  var mios = datosDeEstaPc().tipos || [];
+  return TIPOS_FLOTA.map(function (t) { return mios.filter(function (m) { return m[0] === t[0]; })[0] || t; });
 }
 function guardarEnEstaPc() {
   try { localStorage.setItem('ul.vehiculos', JSON.stringify(PC)); return Promise.resolve(); }
@@ -5682,7 +5709,7 @@ function guardarEnEstaPc() {
 function completarDeEstaPc(u) {
   var x = datosDeEstaPc().u[u.patente]; if (!x) return;
   if (!E.baseTipo && x.tipo) u.tipo = x.tipo;
-  if (!E.baseSite && x.site) u.site = x.site;
+  if (!E.baseSite && x.site) u.site = reconocerSite(x.site);
 }
 function pintarAvisoPc() {
   var el = $('#ptLocal'); if (!el) return;
@@ -5717,22 +5744,22 @@ function guardarRangos(l) {
 function subirDeEstaPc() {
   var pc = datosDeEstaPc(), ps = Object.keys(pc.u);
   if (!esAdmin() || !E.baseTipo || !E.baseSite || SUBIENDO_PC || (!ps.length && !pc.tipos)) return;
-  var items = []; ps.forEach(function (p) { var u = unidad(p), x = { patente: p }; if (!u) return; if (pc.u[p].tipo && !u.tipo) x.tipo = pc.u[p].tipo; if (pc.u[p].site && !u.site) x.site = pc.u[p].site; if (x.tipo || x.site) items.push(x); });
+  var items = []; ps.forEach(function (p) { var u = unidad(p), x = { patente: p }; if (!u) return; if (pc.u[p].tipo && !u.tipo) x.tipo = pc.u[p].tipo; if (pc.u[p].site && !u.site) x.site = reconocerSite(pc.u[p].site); if (x.tipo || x.site) items.push(x); });
   SUBIENDO_PC = true;
   (items.length ? guardarTiposDe(items) : Promise.resolve({ cambiadas: 0 })).then(function (r) {
     return (pc.tipos ? guardarRangos(pc.tipos) : Promise.resolve()).then(function () { PC = { u: {} }; return guardarEnEstaPc(); }).then(function () { SUBIENDO_PC = false; if (r.cambiadas) avisar('Los tipos y sites de esta computadora ya quedaron en la base (' + r.cambiadas + ').'); });
   }).catch(function () { SUBIENDO_PC = false; });      // sin conexión: queda guardado acá y se vuelve a intentar al entrar
 }
 function guardarSiteEscrito(inp) {
-  var p = inp.getAttribute('data-site-de'), u = unidad(p), antes = u.site || '', nuevo = limpiarSite(inp.value);
-  inp.value = nuevo; if (nuevo === antes) return;
+  var p = inp.getAttribute('data-site-de'), u = unidad(p), antes = u.site || '', nuevo = inp.value;
+  if (nuevo === antes) return;
   inp.disabled = true;
-  guardarTiposDe([{ patente: p, site: nuevo }]).then(function () { inp.disabled = false; avisar(p + ': ' + (nuevo ? 'site ' + nuevo : 'sin site') + '.'); }, function (err) { inp.disabled = false; inp.value = antes; avisar('No se pudo cambiar el site: ' + err.message, 'error'); });
+  guardarTiposDe([{ patente: p, site: nuevo }]).then(function () { inp.disabled = false; avisar(p + ': ' + (nuevo || 'sin site') + '.'); }, function (err) { inp.disabled = false; inp.value = antes; avisar('No se pudo cambiar el site: ' + err.message, 'error'); });
 }
 /** Planilla con los vehículos que se están viendo, lista para completar Tipo y Site y volver a importarla. */
 function bajarPlanillaVehiculos() {
   var l = (PT.vistos || []).slice().sort(function (a, b) { return a.patente < b.patente ? -1 : 1; }); if (!l.length) return avisar('No hay vehículos para descargar.');
-  bajar('Vehiculos - tipo y site - ' + hoy() + '.xlsx', armarLibro([{ nombre: 'Vehiculos', titulos: ['Patente', 'Tipo', 'Site', 'Planta', 'Servicio'], anchos: [13, 16, 24, 18, 18], filas: l.map(function (u) { return [u.patente, u.tipo, u.site, u.planta, u.servicio]; }) }]), TIPO_XLSX, 'Planilla descargada con ' + l.length + ' vehículos.');
+  bajar('Vehiculos - tipo y site - ' + hoy() + '.xlsx', armarLibro([{ nombre: 'Vehiculos', titulos: ['Patente', 'Tipo', 'Site', 'Planta', 'Servicio'], anchos: [13, 16, 36, 18, 18], filas: l.map(function (u) { return [u.patente, u.tipo, u.site, u.planta, u.servicio]; }) }]), TIPO_XLSX, 'Planilla descargada con ' + l.length + ' vehículos.');
 }
 
 /* ============================================================ navegación, ingreso y arranque */
